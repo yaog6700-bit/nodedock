@@ -28,6 +28,11 @@ export interface AppIconAsset {
 const ALL_APP_ICONS: readonly AppIconAsset[] = [
   { name: null, label: '企鹅经典（默认）', source: require('@/assets/app-icons/dark-1.png') },
   { name: 'Loupe', label: '光学透镜', source: require('@/assets/app-icons/loupe.png') },
+  {
+    name: 'PixelDrumstick',
+    label: '像素鸡腿',
+    source: require('@/assets/app-icons/pixel-drumstick.png'),
+  },
 ];
 
 export function getCurrentAppIconAsset(): AppIconAsset {
