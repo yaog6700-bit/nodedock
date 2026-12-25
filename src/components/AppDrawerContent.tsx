@@ -9,23 +9,17 @@ import React, { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  useCurrentMember,
-  useDailyCheckin,
-  useDailyCheckinStatus,
-  useMyBalance,
-} from '@/api';
+import { useCurrentMember, useDailyCheckin, useDailyCheckinStatus, useMyBalance } from '@/api';
 import { DrawerAccountHeader } from '@/components/drawer/DrawerAccountHeader';
 import { DrawerBottomBar } from '@/components/drawer/DrawerBottomBar';
-import {
-  DrawerAccountSheet,
-  DrawerAppearanceSheet,
-} from '@/components/drawer/DrawerSheets';
+import { DrawerAccountSheet, DrawerAppearanceSheet } from '@/components/drawer/DrawerSheets';
 import { QingboMenuRow } from '@/components/drawer/QingboMenuRow';
 import { styles } from '@/components/drawer/styles';
 import { openNativeSeekMailModal, useSeekMailEntry } from '@/hooks/useSeekMailEntry';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
+import { triggerCheckinHolidayCelebration } from '@/services/holidayCelebration';
 import { useAuth } from '@/store/AuthProvider';
+import { useLuckyDrawRecords } from '@/store/luckyDrawsStore';
 import { useReadLater } from '@/store/readLater';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -34,15 +28,8 @@ import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { syncDailyCheckinWidget } from '@/widgets';
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
-  const {
-    colors,
-    themeMode,
-    setThemeMode,
-    viewMode,
-    setViewMode,
-    accentColor,
-    setAccentColor,
-  } = useAppTheme();
+  const { colors, themeMode, setThemeMode, viewMode, setViewMode, accentColor, setAccentColor } =
+    useAppTheme();
   const { isAuthenticated, hasWebSession, webSessionExpired, webSession, accountKey, logout } =
     useAuth();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -72,6 +59,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     myBalance?.stardust ?? myBalance?.gold ?? member?.stardust ?? webSession?.stardust;
   const unreadNotifications = isAuthenticated ? (myBalance?.unreadNotifications ?? 0) : 0;
   const readLaterCount = useReadLater().items.length;
+  const luckyWaitingCount = useLuckyDrawRecords().filter((r) => r.status === 'waiting').length;
   const seekMail = useSeekMailEntry(isDrawerOpen);
 
   useEffect(() => {
@@ -108,7 +96,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       });
 
       if (result.alreadyCheckedIn) {
-        toastSuccess('今日已签到', {
+        const holiday = triggerCheckinHolidayCelebration();
+        toastSuccess(holiday ? `${holiday.welcomeTitle} · 今日已签到` : '今日已签到', {
           message: result.streakDays ? `已连续登录 ${result.streakDays} 天` : '今日登录奖励已领取',
           iosIcon: 'checkmark.circle.fill',
         });
@@ -122,7 +111,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       if (result.streakDays) {
         parts.push(`已连续登录 ${result.streakDays} 天`);
       }
-      toastSuccess('签到成功', {
+      const holiday = triggerCheckinHolidayCelebration();
+      toastSuccess(holiday ? holiday.checkinTitle : '签到成功', {
         message: parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取',
         iosIcon: 'checkmark.circle.fill',
       });
@@ -181,11 +171,15 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       {
         text: '退出登录',
         style: 'destructive',
-        onPress: async () => {
+        onPress: () => {
           setShowAccountSheet(false);
           props.navigation.closeDrawer();
-          await logout();
-          toastSuccess('已退出登录');
+          setTimeout(() => {
+            void (async () => {
+              await logout();
+              toastSuccess('已退出登录');
+            })();
+          }, 140);
         },
       },
     ]);
@@ -200,11 +194,15 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
         {
           text: '切换账号',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => {
             setShowAccountSheet(false);
             props.navigation.closeDrawer();
-            await logout();
-            router.push({ pathname: '/web-signin', params: { mode: 'switch' } });
+            setTimeout(() => {
+              void (async () => {
+                await logout();
+                router.push({ pathname: '/web-signin', params: { mode: 'switch' } });
+              })();
+            }, 140);
           },
         },
       ],
@@ -253,22 +251,32 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
         {/* 2. Main Qingbo / X Navigation Menu Rows (`19.5pt bold` + `21pt` crisp outline icons) */}
         <View style={styles.xMenuContainer}>
-          <QingboMenuRow
-            icon="person-outline"
-            title="个人资料"
-            onPress={handleOpenProfileOrSignin}
-          />
+          {isAuthenticated ? (
+            <QingboMenuRow
+              icon="person-outline"
+              title="个人资料"
+              onPress={handleOpenProfileOrSignin}
+            />
+          ) : null}
           <QingboMenuRow
             icon="list-outline"
             title="首页版块"
             onPress={() => closeAndRun(() => router.push('/edit-tabs'))}
           />
-          <QingboMenuRow
-            icon="notifications-outline"
-            title="消息提醒"
-            badge={unreadNotifications > 0 ? (unreadNotifications > 99 ? '99+' : String(unreadNotifications)) : undefined}
-            onPress={() => closeAndRun(() => router.navigate('/notifications'))}
-          />
+          {isAuthenticated ? (
+            <QingboMenuRow
+              icon="notifications-outline"
+              title="消息提醒"
+              badge={
+                unreadNotifications > 0
+                  ? unreadNotifications > 99
+                    ? '99+'
+                    : String(unreadNotifications)
+                  : undefined
+              }
+              onPress={() => closeAndRun(() => router.navigate('/notifications'))}
+            />
+          ) : null}
           <QingboMenuRow
             icon="grid-outline"
             title="全部节点"
@@ -289,6 +297,12 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             icon="eye-off-outline"
             title="内容屏蔽"
             onPress={() => closeAndRun(() => router.push('/moderation'))}
+          />
+          <QingboMenuRow
+            icon="gift-outline"
+            title="抽奖助手"
+            badge={luckyWaitingCount > 0 ? String(luckyWaitingCount) : undefined}
+            onPress={() => closeAndRun(() => router.push('/lucky-assistant'))}
           />
           {seekMail.supported ? (
             <QingboMenuRow

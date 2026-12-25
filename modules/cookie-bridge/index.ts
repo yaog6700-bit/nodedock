@@ -106,6 +106,8 @@ interface CookieBridgeNativeModule {
   renderAnsiTerminalToPngFile?(ansi: string): Promise<NativeRenderedAnsiTerminalResult>;
   dismissLaunchAnimation?(): Promise<boolean>;
   replayLaunchAnimation?(): Promise<boolean>;
+  playHolidayEffect?(theme: string, mode?: string | null): Promise<boolean>;
+  stopHolidayEffect?(): Promise<boolean>;
   getLaunchAnimationEnabled?(): Promise<boolean>;
   setLaunchAnimationEnabled?(enabled: boolean): Promise<boolean>;
   syncLaunchAccount?(
@@ -113,7 +115,10 @@ interface CookieBridgeNativeModule {
     avatarUrl: string | null,
     userAgent: string | null,
     forceRefresh?: boolean | null,
+    uid?: number | null,
   ): Promise<boolean>;
+  dropLocalUploadedAvatar?(avatarUrlOrUid: string): Promise<boolean>;
+  openUniversalLink?(urlString: string): Promise<boolean>;
   commitUploadedAvatar?(username: string, uid: number, fileUri: string): Promise<string>;
   getPrivacyLockStateAsync?(): Promise<NativePrivacyLockState>;
   togglePrivacyLock?(enabling: boolean): Promise<TogglePrivacyLockResult>;
@@ -302,9 +307,7 @@ export async function getNativePrivacyLockState(): Promise<NativePrivacyLockStat
   return DEFAULT_PRIVACY_LOCK_STATE;
 }
 
-export async function toggleNativePrivacyLock(
-  enabling: boolean,
-): Promise<TogglePrivacyLockResult> {
+export async function toggleNativePrivacyLock(enabling: boolean): Promise<TogglePrivacyLockResult> {
   if (Platform.OS !== 'ios' || typeof nativeModule?.togglePrivacyLock !== 'function') {
     return { allowed: false, state: DEFAULT_PRIVACY_LOCK_STATE };
   }
@@ -382,7 +385,8 @@ export async function nativeUploadNodeSeekAvatar(params: {
   );
 }
 
-export type NativeMediaMenuActionType = 'save' | 'saveAll' | 'copy' | 'share' | 'qr' | 'openBrowser';
+export type NativeMediaMenuActionType =
+  'save' | 'saveAll' | 'copy' | 'share' | 'qr' | 'openBrowser';
 
 export interface NativeMediaContextMenuViewProps extends ViewProps {
   mediaKind?: 'image' | 'gif' | 'video';
@@ -402,13 +406,7 @@ export const NativeMediaContextMenuView: React.ComponentType<NativeMediaContextM
     : null;
 
 export type NativeTopicMenuActionType =
-  | 'readLater'
-  | 'favorite'
-  | 'markRead'
-  | 'copyLink'
-  | 'share'
-  | 'hideTopic'
-  | 'open';
+  'readLater' | 'favorite' | 'markRead' | 'copyLink' | 'share' | 'hideTopic' | 'open';
 
 export interface NativeTopicContextMenuViewProps extends ViewProps {
   inReadLater?: boolean;
@@ -575,6 +573,7 @@ export async function syncNativeLaunchAccount(
   avatarUrl?: string | null,
   userAgent?: string | null,
   forceRefresh = false,
+  uid?: number | null,
 ): Promise<void> {
   if (Platform.OS !== 'ios' || typeof nativeModule?.syncLaunchAccount !== 'function') {
     return;
@@ -585,7 +584,23 @@ export async function syncNativeLaunchAccount(
       avatarUrl ?? null,
       userAgent ?? null,
       forceRefresh,
+      typeof uid === 'number' && uid > 0 ? uid : null,
     );
+  } catch {
+    // ignore
+  }
+}
+
+export async function nativeDropLocalUploadedAvatar(avatarUrlOrUid?: string | null): Promise<void> {
+  if (
+    Platform.OS !== 'ios' ||
+    !avatarUrlOrUid ||
+    typeof nativeModule?.dropLocalUploadedAvatar !== 'function'
+  ) {
+    return;
+  }
+  try {
+    await nativeModule.dropLocalUploadedAvatar(avatarUrlOrUid);
   } catch {
     // ignore
   }
@@ -640,6 +655,34 @@ export async function presentNativeSeekMail(
   };
 }
 
+export type NativeHolidayEffectTheme = 'christmas' | 'newYear' | 'springFestival';
+export type NativeHolidayEffectMode = 'burst' | 'ambient';
+
+export async function playNativeHolidayEffect(
+  theme: NativeHolidayEffectTheme,
+  mode: NativeHolidayEffectMode = 'burst',
+): Promise<boolean> {
+  if (Platform.OS !== 'ios' || typeof nativeModule?.playHolidayEffect !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(await nativeModule.playHolidayEffect(theme, mode));
+  } catch {
+    return false;
+  }
+}
+
+export async function stopNativeHolidayEffect(): Promise<void> {
+  if (Platform.OS !== 'ios' || typeof nativeModule?.stopHolidayEffect !== 'function') {
+    return;
+  }
+  try {
+    await nativeModule.stopHolidayEffect();
+  } catch {
+    // ignore
+  }
+}
+
 export async function clearNativeSeekMailData(): Promise<void> {
   if (Platform.OS !== 'ios' || typeof nativeModule?.clearSeekMailData !== 'function') {
     return;
@@ -648,5 +691,20 @@ export async function clearNativeSeekMailData(): Promise<void> {
     await nativeModule.clearSeekMailData();
   } catch {
     // ignore
+  }
+}
+
+/**
+ * 尝试通过 iOS Universal Links 直接唤起已安装的原生客户端（如 GitHub、Telegram、YouTube、X、App Store 等）。
+ * 若设备上未安装对应 App 或该链接不属于 Universal Link，会立即返回 `false` 而不会跳出到外部 Safari。
+ */
+export async function nativeOpenUniversalLink(url: string): Promise<boolean> {
+  if (Platform.OS !== 'ios' || typeof nativeModule?.openUniversalLink !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(await nativeModule.openUniversalLink(url));
+  } catch {
+    return false;
   }
 }

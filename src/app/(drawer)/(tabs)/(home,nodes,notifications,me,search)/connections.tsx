@@ -12,6 +12,7 @@ import { MemberListRow } from '@/components/account/MemberListRow';
 import { EmptyState } from '@/components/EmptyState';
 import { SafeScreen } from '@/components/SafeScreen';
 import { SegmentedChoice } from '@/components/SegmentedChoice';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -83,7 +84,7 @@ export default function ConnectionsScreen() {
   if (!hasWebSession) {
     return (
       <SafeScreen>
-        <Stack.Screen options={{ title: '关注与粉丝' }} />
+        <Stack.Screen options={getIosNativeFormScreenOptions('关注与粉丝', colors.isDark)} />
         <EmptyState
           icon="person-circle-outline"
           title="尚未登录 NodeSeek"
@@ -97,7 +98,12 @@ export default function ConnectionsScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: kind === 'follow' ? '我的关注' : '我的粉丝' }} />
+      <Stack.Screen
+        options={getIosNativeFormScreenOptions(
+          kind === 'follow' ? '我的关注' : '我的粉丝',
+          colors.isDark,
+        )}
+      />
       <LegendList
         data={data}
         extraData={busyUid}

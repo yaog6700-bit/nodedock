@@ -1,7 +1,4 @@
-import {
-  parseNodeSeekTopicLink,
-  resolveTopicLinkInitialFloor,
-} from '@/utils/nodeseekLinks';
+import { parseNodeSeekTopicLink, resolveTopicLinkInitialFloor } from '@/utils/nodeseekLinks';
 
 export interface SearchTopicLinkTarget {
   topicId: number;

@@ -5,16 +5,8 @@ import { useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import {
-  Tabs,
-  useHeaderScrollY,
-  type TabBarRenderProps,
-} from 'react-native-collapsible-tab';
-import Animated, {
-  Extrapolation,
-  interpolate,
-  useAnimatedStyle,
-} from 'react-native-reanimated';
+import { Tabs, useHeaderScrollY, type TabBarRenderProps } from 'react-native-collapsible-tab';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCurrentMember, type TopicSummary } from '@/api';
@@ -32,13 +24,14 @@ import { useDevicePrefs } from '@/store/devicePrefs';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { triggerOpenAppDrawer } from '@/utils/drawerGestureGuard';
 import {
   matchMemberForUsername,
   shouldFetchCurrentMemberForHome,
 } from '@/utils/memberProfilePolicy';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
-const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
+const HOME_TAB_WINDOW_CONFIG = { ahead: 1, behind: 1 };
 const HOME_HEADER_HEIGHT = 44;
 
 function CollapsibleHomeTopBar({ children }: { children: React.ReactNode }) {
@@ -94,7 +87,9 @@ export function HomeFeedContent({
 
   const handleOpenDrawer = useCallback(() => {
     void Haptics.selectionAsync();
-    navigation.dispatch({ type: 'OPEN_DRAWER' });
+    if (!triggerOpenAppDrawer()) {
+      navigation.dispatch({ type: 'OPEN_DRAWER' });
+    }
   }, [navigation]);
 
   const handleOpenEditTabs = useCallback(() => {

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
@@ -29,7 +29,11 @@ import { USER_LISTS_SNAPSHOT_KEY_BUILDERS } from '@/components/UserListsSnapshot
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useSplitOwnerKey, useSplitTopicPane } from '@/hooks/useSplitTopicPane';
-import { syncAppBadgeCount } from '@/services/backgroundNotifications';
+import {
+  advanceNotificationWatermark,
+  serializeUnreadCountsBaseline,
+  syncAppBadgeCount,
+} from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -92,6 +96,11 @@ export default function NotificationsScreen() {
   const markOneMutation = useMarkNotificationViewed();
   const markAllMutation = useMarkAllNotificationsViewed();
 
+  const latestNotificationsDataRef = useRef(data);
+  useEffect(() => {
+    latestNotificationsDataRef.current = data;
+  }, [data]);
+
   useFocusEffect(
     useCallback(() => {
       scheduleTabBarScrollSync({ force: true });
@@ -113,32 +122,27 @@ export default function NotificationsScreen() {
 
         if (countRes?.data) {
           await syncAppBadgeCount(countRes.data.total);
-          await setPrefItem(STORAGE_KEYS.LAST_NOTIFIED_UNREAD_COUNT, String(countRes.data.total));
+          await setPrefItem(
+            STORAGE_KEYS.LAST_NOTIFIED_UNREAD_COUNT,
+            serializeUnreadCountsBaseline(countRes.data),
+          );
         }
 
-        const latestId =
-          listRes?.data?.pages[0]?.items[0]?.id ?? data?.pages[0]?.items[0]?.id;
-        if (latestId) {
+        const pageItems =
+          listRes?.data?.pages[0]?.items ?? latestNotificationsDataRef.current?.pages[0]?.items;
+        if (pageItems && pageItems.length > 0) {
           const prevRaw = await getPrefItem(STORAGE_KEYS.LAST_NOTIFIED_ID);
-          const prevId = prevRaw ? Number(prevRaw) : 0;
-          if (!Number.isFinite(prevId) || latestId > prevId) {
-            await setPrefItem(STORAGE_KEYS.LAST_NOTIFIED_ID, String(latestId));
-          }
+          await setPrefItem(
+            STORAGE_KEYS.LAST_NOTIFIED_ID,
+            advanceNotificationWatermark(prevRaw, pageItems),
+          );
         }
       })();
 
       return () => {
         active = false;
       };
-    }, [
-      data,
-      hasWebSession,
-      isAuthenticated,
-      isHydrated,
-      queryClient,
-      refetch,
-      refetchUnreadCounts,
-    ]),
+    }, [hasWebSession, isAuthenticated, isHydrated, queryClient, refetch, refetchUnreadCounts]),
   );
 
   const allNotifications = useMemo<NotificationItem[]>(() => {
@@ -226,7 +230,7 @@ export default function NotificationsScreen() {
         markOneMutation.mutate(item);
       }
       if (item.topicId) {
-        openTopic(item.topicId, { floor: item.floor });
+        openTopic(item.topicId, { floor: item.floor, forceRefresh: true });
         return;
       }
       if (item.tab === 'message') {
@@ -331,7 +335,11 @@ export default function NotificationsScreen() {
                   >
                     <Ionicons name="mail-unread-outline" size={16} color={colors.brand} />
                     <Text
-                      style={[typography.metadata, styles.olderUnreadText, { color: colors.textPrimary }]}
+                      style={[
+                        typography.metadata,
+                        styles.olderUnreadText,
+                        { color: colors.textPrimary },
+                      ]}
                     >
                       还有 {olderUnreadCount} 条较早的未读{tab.label}在历史页
                     </Text>

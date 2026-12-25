@@ -104,7 +104,7 @@ export function buildDeviceSummaryLines(opts: {
   viewMode: string;
   replyDisplayMode: string;
 }): string[] {
-  const appVersion = Constants.expoConfig?.version ?? '1.0.6';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.8';
   const updateLabel = getCurrentUpdateLabel();
   const modelName = Device.modelName ?? Platform.OS;
   const osName = Device.osName ?? (Platform.OS === 'ios' ? 'iOS' : 'Android');
@@ -214,9 +214,7 @@ export function NativeFeedbackScreen() {
       setRecentLogs(getRecentDiagnosticLogs(20));
       const allOk = report.results.every((r) => r.verdict === 'ok');
       void Haptics.notificationAsync(
-        allOk
-          ? Haptics.NotificationFeedbackType.Success
-          : Haptics.NotificationFeedbackType.Warning,
+        allOk ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning,
       );
     } finally {
       setSelfCheckRunning(false);
@@ -328,7 +326,7 @@ export function NativeFeedbackScreen() {
     setExportingLog(true);
     void Haptics.selectionAsync();
     try {
-      const appVersion = Constants.expoConfig?.version ?? '1.0.6';
+      const appVersion = Constants.expoConfig?.version ?? '1.0.8';
       const osVersion = Device.osVersion ?? String(Platform.Version);
       const header = `NodeDock v${appVersion} — iOS ${osVersion}\n${deviceLines.join('\n')}`;
       const text = getFullDiagnosticSessionLog(header);
@@ -367,10 +365,7 @@ export function NativeFeedbackScreen() {
               ))}
             </Picker>
 
-            <TextField
-              placeholder="简短标题（可选）"
-              onTextChange={setSummary}
-            />
+            <TextField placeholder="简短标题（可选）" onTextChange={setSummary} />
 
             <TextField
               placeholder={currentCategory.placeholder}
@@ -401,11 +396,7 @@ export function NativeFeedbackScreen() {
                 setIncludeDeviceInfo(next);
               }}
             >
-              <SettingsIconTitle
-                title="附带设备与版本信息"
-                systemName="iphone.gen3"
-                color="teal"
-              />
+              <SettingsIconTitle title="附带设备与版本信息" systemName="iphone.gen3" color="teal" />
             </Toggle>
 
             <Toggle
@@ -505,7 +496,8 @@ export function NativeFeedbackScreen() {
                   foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
                 ]}
               >
-                点击提交将在浏览器中打开预填好标题、标签与环境信息的 GitHub Issue 页面，同时自动将完整报告复制到剪贴板作为备份。
+                点击提交将在浏览器中打开预填好标题、标签与环境信息的 GitHub Issue
+                页面，同时自动将完整报告复制到剪贴板作为备份。
               </Text>
             }
           >
@@ -513,12 +505,7 @@ export function NativeFeedbackScreen() {
               <HStack spacing={8}>
                 <Spacer />
                 <Image systemName="paperplane.fill" size={15} color={colors.brand} />
-                <Text
-                  modifiers={[
-                    font({ textStyle: 'headline' }),
-                    foregroundStyle(colors.brand),
-                  ]}
-                >
+                <Text modifiers={[font({ textStyle: 'headline' }), foregroundStyle(colors.brand)]}>
                   在 GitHub 提交反馈
                 </Text>
                 <Spacer />
@@ -556,10 +543,7 @@ export function NativeFeedbackScreen() {
               </HStack>
             </Button>
 
-            <Button
-              onPress={() => void handleExportLogFile()}
-              modifiers={[disabled(exportingLog)]}
-            >
+            <Button onPress={() => void handleExportLogFile()} modifiers={[disabled(exportingLog)]}>
               <HStack spacing={12}>
                 <SettingsIconTitle
                   title="导出完整日志文件"

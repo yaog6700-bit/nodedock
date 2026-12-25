@@ -3,7 +3,6 @@ import React from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppIconPicker } from '@/components/app-icon-picker';
-import { SafeScreen } from '@/components/SafeScreen';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
@@ -11,7 +10,7 @@ export default function AppIconScreen() {
   const { colors } = useAppTheme();
 
   return (
-    <SafeScreen>
+    <View style={Platform.OS === 'ios' ? undefined : styles.container}>
       <Stack.Screen options={{ title: '应用图标' }} />
       {Platform.OS === 'ios' ? (
         <Stack.Toolbar placement="right">
@@ -21,7 +20,7 @@ export default function AppIconScreen() {
         </Stack.Toolbar>
       ) : null}
       <ScrollView
-        style={styles.container}
+        style={Platform.OS === 'ios' ? undefined : styles.container}
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
       >
@@ -29,7 +28,7 @@ export default function AppIconScreen() {
           <AppIconPicker />
         </View>
       </ScrollView>
-    </SafeScreen>
+    </View>
   );
 }
 

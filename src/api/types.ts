@@ -116,6 +116,8 @@ export interface TopicDetail extends TopicSummary {
   isCollected?: boolean;
   isRestricted?: boolean;
   signature?: string;
+  /** 检测到由 NodeDock 客户端发布（通过零宽隐形指纹识别） */
+  viaNodeDock?: boolean;
 }
 
 export interface Reply {
@@ -141,6 +143,8 @@ export interface Reply {
   isPinnedCopy?: boolean;
   signature?: string;
   badges?: string[];
+  /** 检测到由 NodeDock 客户端回复（通过零宽隐形指纹识别） */
+  viaNodeDock?: boolean;
   member: {
     id?: number;
     username: string;

@@ -32,6 +32,7 @@ import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/exter
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'card' | 'classic';
 export type ReplyDisplayMode = 'flat' | 'quote' | 'thread';
+export type ReplySortOrder = 'default' | 'latest';
 export type ContentImageMode = 'compact' | 'full' | 'none';
 export type { AccentColorKey, AccentColorValue, ExternalLinkMode, FontSizeMode };
 
@@ -51,6 +52,8 @@ interface AppThemeContextValue {
   setShowTopicPreview: (enabled: boolean) => void;
   replyDisplayMode: ReplyDisplayMode;
   setReplyDisplayMode: (mode: ReplyDisplayMode) => void;
+  replySortOrder: ReplySortOrder;
+  setReplySortOrder: (order: ReplySortOrder) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
   externalLinkMode: ExternalLinkMode;
@@ -79,6 +82,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setShowTopicPreview: () => {},
   replyDisplayMode: 'flat',
   setReplyDisplayMode: () => {},
+  replySortOrder: 'default',
+  setReplySortOrder: () => {},
   replyQuoteMode: false,
   setReplyQuoteMode: () => {},
   externalLinkMode: 'in_app',
@@ -98,6 +103,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [viewMode, setViewModeState] = useState<ViewMode>('card');
   const [showTopicPreview, setShowTopicPreviewState] = useState(true);
   const [replyDisplayMode, setReplyDisplayModeState] = useState<ReplyDisplayMode>('flat');
+  const [replySortOrder, setReplySortOrderState] = useState<ReplySortOrder>('default');
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('default');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
@@ -114,6 +120,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         savedView,
         savedShowTopicPreview,
         savedReplyQuoteMode,
+        savedReplySortOrder,
         savedFontSize,
         savedAccent,
         savedExternalLink,
@@ -124,6 +131,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         getScopedPrefItem(STORAGE_KEYS.VIEW_MODE, accountKey),
         getScopedPrefItem(STORAGE_KEYS.SHOW_TOPIC_PREVIEW, accountKey),
         getScopedPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
+        getScopedPrefItem(STORAGE_KEYS.REPLY_SORT_ORDER, accountKey),
         getScopedPrefItem(STORAGE_KEYS.FONT_SIZE, accountKey),
         getScopedPrefItem(STORAGE_KEYS.ACCENT_COLOR, accountKey),
         getScopedPrefItem(STORAGE_KEYS.EXTERNAL_LINK_MODE, accountKey),
@@ -146,6 +154,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
             ? 'quote'
             : 'flat',
       );
+      setReplySortOrderState(savedReplySortOrder === 'latest' ? 'latest' : 'default');
       setFontSizeModeState(
         savedFontSize === 'small' ||
           savedFontSize === 'standard' ||
@@ -218,6 +227,14 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     [accountKey],
   );
 
+  const setReplySortOrder = useCallback(
+    (order: ReplySortOrder) => {
+      setReplySortOrderState(order);
+      void setScopedPrefItem(STORAGE_KEYS.REPLY_SORT_ORDER, accountKey, order);
+    },
+    [accountKey],
+  );
+
   const setReplyQuoteMode = useCallback(
     (enabled: boolean) => {
       setReplyDisplayMode(enabled ? 'quote' : 'flat');
@@ -285,6 +302,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewModeState('card');
     setShowTopicPreviewState(true);
     setReplyDisplayModeState('flat');
+    setReplySortOrderState('default');
     setFontSizeModeState('standard');
     setAccentColorState('default');
     setExternalLinkModeState('in_app');
@@ -331,6 +349,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       replyDisplayMode,
       setReplyDisplayMode,
+      replySortOrder,
+      setReplySortOrder,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,
@@ -358,6 +378,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       replyDisplayMode,
       setReplyDisplayMode,
+      replySortOrder,
+      setReplySortOrder,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,

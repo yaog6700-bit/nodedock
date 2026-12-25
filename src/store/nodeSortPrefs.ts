@@ -87,10 +87,7 @@ export function getNodeSortMode(
   return prefs[slug] === 'postTime' ? 'postTime' : 'replyTime';
 }
 
-export function getFeedSortMode(
-  feedKey: string,
-  prefs: NodeSortPrefsMap = snapshot,
-): NodeSortMode {
+export function getFeedSortMode(feedKey: string, prefs: NodeSortPrefsMap = snapshot): NodeSortMode {
   if (feedKey === 'hot') return 'postTime';
   if (feedKey === 'latest') return 'replyTime';
   const nodeName = feedKey.startsWith('node:') ? feedKey.slice(5) : feedKey;

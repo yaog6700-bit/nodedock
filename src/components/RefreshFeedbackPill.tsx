@@ -316,23 +316,12 @@ function RefreshFloatingCapsuleBody({
       </Animated.View>
 
       {feedback ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.resultLayerWrap, resultLayerStyle]}
-        >
+        <Animated.View pointerEvents="none" style={[styles.resultLayerWrap, resultLayerStyle]}>
           <View onLayout={handleResultRowLayout} style={styles.resultRow}>
             {Platform.OS === 'ios' ? (
-              <SymbolView
-                name="checkmark.circle.fill"
-                size={14}
-                tintColor={iconColor}
-              />
+              <SymbolView name="checkmark.circle.fill" size={14} tintColor={iconColor} />
             ) : (
-              <Ionicons
-                name="checkmark-circle"
-                size={15}
-                color={iconColor}
-              />
+              <Ionicons name="checkmark-circle" size={15} color={iconColor} />
             )}
             <Text
               style={[
@@ -414,11 +403,7 @@ export function RefreshFeedbackPill({
   }
 
   const pill = (
-    <RefreshFloatingCapsuleBody
-      refreshing={refreshing}
-      feedback={feedback}
-      onHidden={onHidden}
-    />
+    <RefreshFloatingCapsuleBody refreshing={refreshing} feedback={feedback} onHidden={onHidden} />
   );
 
   if (followCollapsibleHeader) {

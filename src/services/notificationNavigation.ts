@@ -67,7 +67,8 @@ export function hasActiveRootModal(rootState: RootNavigationStateLike | undefine
   }
 
   return (
-    layoutState.routes[0]?.name === '(drawer)' && layoutState.routes[activeIndex]?.name !== '(drawer)'
+    layoutState.routes[0]?.name === '(drawer)' &&
+    layoutState.routes[activeIndex]?.name !== '(drawer)'
   );
 }
 

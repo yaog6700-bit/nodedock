@@ -8,7 +8,13 @@ import {
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { QUERY_STALE_TIME, queryKeys, topics, type PaginatedResult, type TopicSummary } from '@/api';
+import {
+  QUERY_STALE_TIME,
+  queryKeys,
+  topics,
+  type PaginatedResult,
+  type TopicSummary,
+} from '@/api';
 import { feedOptions } from '@/api/readingQueries';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
@@ -188,7 +194,15 @@ export function HomeSnapshotSync() {
       appStateSub.remove();
       void flushHomeSnapshotSave();
     };
-  }, [accountKey, defaultTabKey, isAuthenticated, isHydrated, isTabsLoaded, queryClient, webUsername]);
+  }, [
+    accountKey,
+    defaultTabKey,
+    isAuthenticated,
+    isHydrated,
+    isTabsLoaded,
+    queryClient,
+    webUsername,
+  ]);
 
   return null;
 }

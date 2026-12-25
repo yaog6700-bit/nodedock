@@ -34,11 +34,7 @@ export function DrumstickIcon({
   if (colored || active) {
     const source = variant === 'glass' ? DRUMSTICK_COLOR_GLASS : DRUMSTICK_COLOR_LINE;
     return (
-      <Image
-        source={source}
-        style={[{ width: size, height: size }, style]}
-        contentFit="contain"
-      />
+      <Image source={source} style={[{ width: size, height: size }, style]} contentFit="contain" />
     );
   }
 

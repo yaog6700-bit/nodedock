@@ -19,7 +19,7 @@ const HTML_MENTION_REGEX =
 const CODE_SEGMENT_REGEX = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`/g;
 
 const PLAIN_MENTION_REGEX =
-  /(?:^|[^\w.@/-])@([^\s@[\]()<>#，。：；！？]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})|(\d{1,5})\s*楼))?/g;
+  /(?:^|[^\w.@/-])@([^\s@[\]()<>#,;:!?"'`~|\\/，。：；！？、（）【】《》“”‘’]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})|(\d{1,5})\s*楼))?/g;
 
 const MD_IMAGE_REGEX = /!\[[^\]]*\]\((?:<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)/g;
 const HTML_IMG_REGEX = /<img\b[^>]*>/gi;
@@ -77,7 +77,7 @@ export function extractReplyMentions(
   PLAIN_MENTION_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = PLAIN_MENTION_REGEX.exec(withoutCode)) !== null) {
-    const username = match[1]?.trim();
+    const username = match[1]?.replace(/\.+$/, '').trim();
     if (!username) continue;
     mentions.push({
       username,

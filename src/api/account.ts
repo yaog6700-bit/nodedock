@@ -189,7 +189,8 @@ export async function fetchStardustReceiptStatus(
     return parseStardustPage(raw);
   };
 
-  const hasValidViewer = typeof viewerUid === 'number' && Number.isSafeInteger(viewerUid) && viewerUid > 0;
+  const hasValidViewer =
+    typeof viewerUid === 'number' && Number.isSafeInteger(viewerUid) && viewerUid > 0;
   const [personalPage, firstPage] = await Promise.all([
     hasValidViewer ? readPage({ peer_id: String(viewerUid) }) : Promise.resolve(null),
     readPage({}),
@@ -217,7 +218,11 @@ export async function fetchStardustReceiptStatus(
   let pageCount = 1;
   let prevCursorNum = Number.POSITIVE_INFINITY;
 
-  while (currentPage.hasMore && currentPage.cursor !== undefined && pageCount < MAX_STARDUST_RECEIPT_PAGES) {
+  while (
+    currentPage.hasMore &&
+    currentPage.cursor !== undefined &&
+    pageCount < MAX_STARDUST_RECEIPT_PAGES
+  ) {
     const nextCursorNum = Number(currentPage.cursor);
     if (!Number.isFinite(nextCursorNum) || nextCursorNum <= 0 || nextCursorNum >= prevCursorNum) {
       break;

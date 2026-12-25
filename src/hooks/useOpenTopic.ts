@@ -14,7 +14,7 @@ export function useOpenTopic(onSelectTopic?: (topic: TopicSummary) => void) {
   return useCallback(
     (topic: TopicSummary | number, options?: OpenTopicOptions) => {
       if (isHydrated) {
-        prefetchTopic(client, topic, { isAuthenticated, accountKey });
+        prefetchTopic(client, topic, { isAuthenticated, accountKey }, options);
       }
       if (typeof topic !== 'number' && onSelectTopic && !options?.floor) {
         onSelectTopic(topic);

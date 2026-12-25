@@ -12,6 +12,7 @@ import {
   recoverSvgOrProtectedImageUri,
   resolveNodeSeekAvatarUri,
   shouldPreResolveAvatarOnIos,
+  useAvatarCacheVersion,
   useNodeSeekCookieVersion,
 } from '@/utils/nodeseekImage';
 
@@ -47,7 +48,8 @@ export function AvatarImage({
   const uri = rawUri ? sanitizePersistedSessionAvatarUrl(rawUri) : rawUri;
   const { colors } = useAppTheme();
   const cookieVersion = useNodeSeekCookieVersion();
-  const stateKey = `${uri ?? ''}@${cookieVersion}`;
+  const avatarCacheVersion = useAvatarCacheVersion();
+  const stateKey = `${uri ?? ''}@${cookieVersion}@${avatarCacheVersion}`;
   const [asyncState, setAsyncState] = useState<AvatarAsyncState | null>(null);
 
   const current = asyncState?.key === stateKey ? asyncState : null;
@@ -57,7 +59,11 @@ export function AvatarImage({
 
   const syncResolvedUri = uri ? getCachedResolvedAvatarUri(uri) : undefined;
   const needsPreResolve = Boolean(
-    uri && !syncResolvedUri && !overrideUri && !current?.preResolveDone && shouldPreResolveAvatarOnIos(uri),
+    uri &&
+    !syncResolvedUri &&
+    !overrideUri &&
+    !current?.preResolveDone &&
+    shouldPreResolveAvatarOnIos(uri),
   );
 
   useEffect(() => {
@@ -131,7 +137,8 @@ export function AvatarImage({
       contentFit={contentFit}
       transition={transition}
       onError={() => {
-        if (syncResolvedUri?.startsWith('file:') && !overrideUri) {
+        if (effectiveUri.startsWith('file:') && uri && !uri.startsWith('file:')) {
+          // 清理过期的本地 file:// 缓存并递增 avatarCacheVersion，下一帧自动重新解析/回退线上头像
           dropLocalUploadedAvatarForUri(uri);
           return;
         }

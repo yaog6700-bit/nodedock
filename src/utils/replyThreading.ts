@@ -2,9 +2,9 @@ import { stripHtml, type Reply } from '@/api';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 
 const MD_LEADING_QUOTE_MENTION =
-  /^\s*>\s*@([^\s@[\]()<>#，。：；！？]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})))?/;
+  /^\s*>\s*@([^\s@[\]()<>#,;:!?"'`~|\\/，。：；！？、（）【】《》“”‘’]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})))?/;
 const MD_LEADING_MENTION =
-  /^\s*@([^\s@[\]()<>#，。：；！？]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})|(\d{1,5})\s*楼))?/;
+  /^\s*@([^\s@[\]()<>#,;:!?"'`~|\\/，。：；！？、（）【】《》“”‘’]{1,32})(?:[ \t]*(?:\[#(\d{1,5})\]\([^)]*\)|#(\d{1,5})|(\d{1,5})\s*楼))?/;
 const HTML_LEADING_MENTION =
   /^\s*(?:<blockquote\b[^>]*>\s*)?(?:<p\b[^>]*>\s*)?@?(?:[ \t]|&nbsp;)*<a\b[^>]+href=["'][^"']*\/(?:space|member)\/[^"'#?]+["'][^>]*>@?([\s\S]*?)<\/a>(?:(?:[ \t]|&nbsp;)*(?:<a\b[^>]*href=["'][^"']*#(\d{1,5})["'][^>]*>[\s\S]*?<\/a>|#(\d{1,5})))?/i;
 
@@ -32,9 +32,15 @@ export function extractLeadingMention(
   const md = (reply.rawMarkdown ?? reply.content ?? '').replace(/\r\n/g, '\n');
   if (md.trim()) {
     const q = md.match(MD_LEADING_QUOTE_MENTION);
-    if (q) return { username: q[1].trim(), floor: toFloor(q[2], q[3]) };
+    if (q) {
+      const username = q[1].replace(/\.+$/, '').trim();
+      if (username) return { username, floor: toFloor(q[2], q[3]) };
+    }
     const m = md.match(MD_LEADING_MENTION);
-    if (m) return { username: m[1].trim(), floor: toFloor(m[2], m[3], m[4]) };
+    if (m) {
+      const username = m[1].replace(/\.+$/, '').trim();
+      if (username) return { username, floor: toFloor(m[2], m[3], m[4]) };
+    }
     return null;
   }
   const html = reply.contentRendered ?? '';
@@ -126,7 +132,10 @@ export function buildReplyThreadRows(
       let target: number | undefined;
       if (lead.floor !== undefined && lead.floor > 0) {
         const byFloor = idxByFloor.get(lead.floor);
-        if (byFloor !== undefined && replies[byFloor].member.username.toLowerCase() === targetLower) {
+        if (
+          byFloor !== undefined &&
+          replies[byFloor].member.username.toLowerCase() === targetLower
+        ) {
           target = byFloor;
         }
       }
@@ -244,7 +253,7 @@ export function buildReplyThreadRows(
 
 const LEADING_MD_BLOCKQUOTE_REGEX = /^(?:\s*>[^\n]*(?:\n|$))+\s*/;
 const LEADING_MD_MENTION_REGEX =
-  /^\s*@([^\s@[\]()<>#，。：；！？]{1,32})(?:[ \t]*(?:\[#\d{1,5}\]\([^)]*\)|#\d{1,5}|\d{1,5}\s*楼))?[ \t,:：，]*/;
+  /^\s*@([^\s@[\]()<>#,;:!?"'`~|\\/，。：；！？、（）【】《》“”‘’]{1,32})(?:[ \t]*(?:\[#\d{1,5}\]\([^)]*\)|#\d{1,5}|\d{1,5}\s*楼))?[ \t,:;.!?：，；。！？]*/;
 
 const LEADING_HTML_BLOCKQUOTE_REGEX = /^\s*<blockquote\b[^>]*>[\s\S]*?<\/blockquote>\s*/i;
 const LEADING_HTML_P_MENTION_REGEX =
@@ -270,7 +279,9 @@ export function stripLeadingQuoteForNestedReply(
     let htmlCandidate = nextHtml.replace(LEADING_HTML_BLOCKQUOTE_REGEX, '');
     htmlCandidate = htmlCandidate.replace(LEADING_HTML_P_MENTION_REGEX, '$1');
     // Remove empty leading <p></p> if paragraph only held the mention
-    htmlCandidate = htmlCandidate.replace(/^\s*<p\b[^>]*>\s*(?:<br\s*\/?>\s*)*<\/p>\s*/i, '').trim();
+    htmlCandidate = htmlCandidate
+      .replace(/^\s*<p\b[^>]*>\s*(?:<br\s*\/?>\s*)*<\/p>\s*/i, '')
+      .trim();
     if (stripHtml(htmlCandidate).trim().length > 0 || /<img\b/i.test(htmlCandidate)) {
       nextHtml = htmlCandidate;
     }

@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { logger } from '@/utils/logger';
 
 export const MIGRATION_VERSION_KEY = 'ns2_migration_version';
-const CURRENT_MIGRATION_VERSION = '1';
+const CURRENT_MIGRATION_VERSION = '2';
 
 export const LEGACY_SECURE_KEY_MAP = [
   { oldKey: 'v2ex_web_session', newKey: 'ns2_web_session' },
@@ -26,7 +26,8 @@ export const LEGACY_PREF_KEY_MAP = [
   { oldKey: 'v2ex_bg_notifications_enabled', newKey: 'ns2_bg_notifications_enabled' },
   { oldKey: 'v2ex_image_service', newKey: 'ns2_image_service' },
   { oldKey: 'v2ex_moderation_v1', newKey: 'ns2_moderation_v1' },
-  { oldKey: 'v2ex_eula_accepted_v1', newKey: 'ns2_eula_accepted_v1' },
+  { oldKey: 'v2ex_eula_accepted_v1', newKey: 'ns2_eula_accepted_v2' },
+  { oldKey: 'ns2_eula_accepted_v1', newKey: 'ns2_eula_accepted_v2' },
 ] as const;
 
 async function rawGetSecure(key: string): Promise<string | null> {
@@ -68,7 +69,9 @@ async function migrateSecureKey(oldKey: string, newKey: string): Promise<boolean
       await rawSetSecure(newKey, oldVal);
       const verifiedVal = await rawGetSecure(newKey);
       if (verifiedVal !== oldVal) {
-        logger.warn(`[migrations] SecureStore read-back mismatch for "${newKey}", keeping "${oldKey}"`);
+        logger.warn(
+          `[migrations] SecureStore read-back mismatch for "${newKey}", keeping "${oldKey}"`,
+        );
         return false;
       }
     }
@@ -93,7 +96,9 @@ async function migratePrefKey(oldKey: string, newKey: string): Promise<boolean> 
       await AsyncStorage.setItem(newKey, oldVal);
       const verifiedVal = await AsyncStorage.getItem(newKey);
       if (verifiedVal !== oldVal) {
-        logger.warn(`[migrations] AsyncStorage read-back mismatch for "${newKey}", keeping "${oldKey}"`);
+        logger.warn(
+          `[migrations] AsyncStorage read-back mismatch for "${newKey}", keeping "${oldKey}"`,
+        );
         return false;
       }
     }

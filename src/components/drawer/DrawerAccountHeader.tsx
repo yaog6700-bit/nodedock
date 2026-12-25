@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { AvatarImage } from '@/components/AvatarImage';
 import type { AppColors } from '@/theme/tokens';
+import { getLevelBadgeVisual } from '@/utils/levelBadgeTheme';
 
 import { styles } from './styles';
 
@@ -45,6 +46,103 @@ export function DrawerAccountHeader({
   onCheckin,
   onGuestSignin,
 }: DrawerAccountHeaderProps) {
+  if (!isAuthenticated) {
+    return (
+      <View style={styles.guestCardWrap}>
+        <View
+          style={[
+            styles.guestCard,
+            {
+              backgroundColor: colors.isDark ? 'rgba(255,255,255,0.06)' : colors.surface2,
+              borderColor: colors.divider,
+            },
+          ]}
+        >
+          <View style={styles.guestCardTopRow}>
+            <View style={[styles.guestIconBadge, { backgroundColor: `${colors.brand}1A` }]}>
+              <Ionicons name="person-add-outline" size={21} color={colors.brand} />
+            </View>
+            <Pressable
+              hitSlop={10}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onOpenAccountSheet();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="账号管理"
+              style={({ pressed }) => [pressed && { opacity: 0.65 }]}
+            >
+              <Ionicons
+                name="ellipsis-horizontal-circle-outline"
+                size={23}
+                color={colors.textSecondary}
+              />
+            </Pressable>
+          </View>
+
+          <View style={{ gap: 4 }}>
+            <Text
+              style={[styles.guestCardTitle, { color: colors.textPrimary }]}
+              allowFontScaling={false}
+            >
+              欢迎来到 NodeDock
+            </Text>
+            <Text style={[styles.guestCardDesc, { color: colors.textSecondary }]}>
+              当前处于未登录浏览模式，登录 NodeSeek 账号即可解锁完整社区功能：
+            </Text>
+          </View>
+
+          <View style={styles.guestPerksRow}>
+            {[
+              { icon: 'sparkles-outline' as const, label: '每日签到领鸡腿' },
+              { icon: 'chatbubble-ellipses-outline' as const, label: '发帖与回复' },
+              { icon: 'lock-open-outline' as const, label: '查看等级权限帖' },
+              { icon: 'notifications-outline' as const, label: '消息提醒' },
+            ].map((perk) => (
+              <View
+                key={perk.label}
+                style={[
+                  styles.guestPerkChip,
+                  {
+                    backgroundColor: colors.isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.045)',
+                  },
+                ]}
+              >
+                <Ionicons name={perk.icon} size={12} color={colors.brand} />
+                <Text
+                  style={[styles.guestPerkText, { color: colors.textPrimary }]}
+                  allowFontScaling={false}
+                >
+                  {perk.label}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              onGuestSignin();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="去登录 NodeSeek 账号"
+            style={({ pressed }) => [
+              styles.guestPrimaryBtn,
+              {
+                backgroundColor: pressed ? colors.brandPressed : colors.brand,
+              },
+            ]}
+          >
+            <Ionicons name="log-in-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.guestPrimaryBtnText} allowFontScaling={false}>
+              去登录
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.accountHeader}>
       <View style={styles.headerTopRow}>
@@ -97,10 +195,7 @@ export function DrawerAccountHeader({
           <Pressable
             hitSlop={4}
             onPress={onOpenProfileOrSignin}
-            style={({ pressed }) => [
-              styles.nameAndLevelTap,
-              pressed && { opacity: 0.72 },
-            ]}
+            style={({ pressed }) => [styles.nameAndLevelTap, pressed && { opacity: 0.72 }]}
           >
             <Text
               style={[styles.screenName, { color: colors.textPrimary }]}
@@ -109,16 +204,31 @@ export function DrawerAccountHeader({
             >
               {displayUsername}
             </Text>
-            {isAuthenticated && displayRank !== undefined ? (
-              <View style={[styles.levelBadge, { backgroundColor: `${colors.brand}18` }]}>
-                <Text
-                  style={[styles.levelBadgeText, { color: colors.brand }]}
-                  allowFontScaling={false}
-                >
-                  Lv.{displayRank}
-                </Text>
-              </View>
-            ) : null}
+            {isAuthenticated && displayRank !== undefined
+              ? (() => {
+                  const lvVisual = getLevelBadgeVisual(displayRank, colors.isDark);
+                  return (
+                    <View
+                      style={[
+                        styles.levelBadge,
+                        {
+                          backgroundColor: lvVisual.backgroundColor,
+                          borderColor: lvVisual.borderColor,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          experimental_backgroundImage: lvVisual.backgroundImage,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.levelBadgeText, { color: lvVisual.textColor }]}
+                        allowFontScaling={false}
+                      >
+                        Lv.{displayRank}
+                      </Text>
+                    </View>
+                  );
+                })()
+              : null}
           </Pressable>
 
           {isAuthenticated ? (
@@ -174,10 +284,7 @@ export function DrawerAccountHeader({
           style={({ pressed }) => [pressed && { opacity: 0.75 }]}
         >
           {isAuthenticated ? (
-            <Text
-              style={[styles.bioText, { color: colors.textSecondary }]}
-              numberOfLines={2}
-            >
+            <Text style={[styles.bioText, { color: colors.textSecondary }]} numberOfLines={2}>
               {displayBio ||
                 (displayUid ? `NodeSeek 第 ${displayUid} 号会员` : '查看个人主页与发帖记录')}
             </Text>
@@ -197,10 +304,16 @@ export function DrawerAccountHeader({
             onPress={onCheckin}
             style={({ pressed }) => [styles.statItem, pressed && { opacity: 0.68 }]}
           >
-            <Text style={[styles.statNumber, { color: colors.textPrimary }]} allowFontScaling={false}>
+            <Text
+              style={[styles.statNumber, { color: colors.textPrimary }]}
+              allowFontScaling={false}
+            >
               {displayCoin ?? 0}
             </Text>
-            <Text style={[styles.statLabel, { color: colors.textSecondary }]} allowFontScaling={false}>
+            <Text
+              style={[styles.statLabel, { color: colors.textSecondary }]}
+              allowFontScaling={false}
+            >
               鸡腿
             </Text>
           </Pressable>
@@ -210,20 +323,32 @@ export function DrawerAccountHeader({
             onPress={onOpenProfileOrSignin}
             style={({ pressed }) => [styles.statItem, pressed && { opacity: 0.68 }]}
           >
-            <Text style={[styles.statNumber, { color: colors.textPrimary }]} allowFontScaling={false}>
+            <Text
+              style={[styles.statNumber, { color: colors.textPrimary }]}
+              allowFontScaling={false}
+            >
               Lv.{displayRank ?? 0}
             </Text>
-            <Text style={[styles.statLabel, { color: colors.textSecondary }]} allowFontScaling={false}>
+            <Text
+              style={[styles.statLabel, { color: colors.textSecondary }]}
+              allowFontScaling={false}
+            >
               等级
             </Text>
           </Pressable>
 
           {(displayStardust ?? 0) > 0 ? (
             <View style={styles.statItem}>
-              <Text style={[styles.statNumber, { color: colors.textPrimary }]} allowFontScaling={false}>
+              <Text
+                style={[styles.statNumber, { color: colors.textPrimary }]}
+                allowFontScaling={false}
+              >
                 {displayStardust}
               </Text>
-              <Text style={[styles.statLabel, { color: colors.textSecondary }]} allowFontScaling={false}>
+              <Text
+                style={[styles.statLabel, { color: colors.textSecondary }]}
+                allowFontScaling={false}
+              >
                 星辰
               </Text>
             </View>

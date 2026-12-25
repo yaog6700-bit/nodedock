@@ -35,17 +35,16 @@ export const queryKeys = {
   topicPreview: (topicId: number, accountKey: string) =>
     [...queryKeys.topics(), topicId, 'preview', accountKey] as const,
   topicActionState: (topicId: number) => [...queryKeys.topics(), topicId, 'actionState'] as const,
+  topicRepliesAll: (topicId: number) => [...queryKeys.topics(), topicId, 'replies'] as const,
   topicReplies: (topicId: number, isAuthenticated: boolean, anchorPage = 1) =>
     anchorPage > 1
       ? ([
-          ...queryKeys.topics(),
-          topicId,
-          'replies',
+          ...queryKeys.topicRepliesAll(topicId),
           isAuthenticated ? 'authed' : 'anon',
           'anchor',
           anchorPage,
         ] as const)
-      : ([...queryKeys.topics(), topicId, 'replies', isAuthenticated ? 'authed' : 'anon'] as const),
+      : ([...queryKeys.topicRepliesAll(topicId), isAuthenticated ? 'authed' : 'anon'] as const),
   notifications: () => [...queryKeys.all, 'notifications'] as const,
   notificationUnreadCounts: () => [...queryKeys.all, 'notifications', 'unreadCounts'] as const,
   messageThread: (uid: number) => [...queryKeys.all, 'messages', uid] as const,
@@ -60,6 +59,5 @@ export const queryKeys = {
   stardustReceiptStatus: (accountKey: string, memberId: number, refId: number) =>
     [...queryKeys.all, 'stardustReceipt', accountKey, memberId, refId] as const,
   checkinStatus: () => [...queryKeys.all, 'my', 'checkinStatus'] as const,
-  searchTopics: (query: string, sort: 'sumup' | 'created') =>
-    [...queryKeys.all, 'search', query, sort] as const,
+  searchTopics: (query: string) => [...queryKeys.all, 'search', query] as const,
 } as const;

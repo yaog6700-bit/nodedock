@@ -9,12 +9,17 @@ import {
 import { frame, menuIndicator } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
+  type GestureResponderEvent,
   Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -52,6 +57,286 @@ import {
 
 const THUMB_SIZE = 48;
 const THUMB_GAP = 8;
+const DOUBLE_TAP_WINDOW_MS = 250;
+const DOUBLE_TAP_MAX_DIST = 28;
+const DOUBLE_TAP_ZOOM_SCALE = 2.8;
+const PULL_DISMISS_OFFSET_PT = 88;
+
+interface IosNativeZoomSlideProps {
+  uri: string;
+  allUris: string[];
+  isActive: boolean;
+  windowWidth: number;
+  windowHeight: number;
+  cachedSize?: ImageSize;
+  onMeasureImage: (uri: string, size: ImageSize) => void;
+  onZoomStateChange: (zoomed: boolean) => void;
+  onVerticalDragAlpha: (alpha: number) => void;
+  onClose: () => void;
+}
+
+/**
+ * iOS 纯正原生 UIKit `UIScrollView` 硬件级缩放单页：
+ * - 双指捏合放大松手稳稳停留在目标倍数（1x ~ 5x），自带 iOS 原生边缘橡皮筋回弹与单指惯性平移；
+ * - 双击定点放大至 2.8x / 再次双击平滑还原至 1x；
+ * - 1x 未放大状态下垂直下拉或上推超过阈值即平滑关闭预览，背景透明度随拖拽距离实时联动。
+ */
+const IosNativeZoomSlide = React.memo(function IosNativeZoomSlide({
+  uri,
+  allUris,
+  isActive,
+  windowWidth,
+  windowHeight,
+  cachedSize,
+  onMeasureImage,
+  onZoomStateChange,
+  onVerticalDragAlpha,
+  onClose,
+}: IosNativeZoomSlideProps) {
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const zoomScaleRef = useRef(1);
+  const [isZoomed, setIsZoomed] = useState(false);
+
+  const menuCooldownUntilRef = useRef(0);
+  const touchDownRef = useRef<{ x: number; y: number; time: number }>({ x: 0, y: 0, time: 0 });
+  const lastTapRef = useRef<{ x: number; y: number; time: number }>({ x: 0, y: 0, time: 0 });
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resetZoom = useCallback(
+    (animated: boolean) => {
+      if (zoomScaleRef.current <= 1.01) return;
+      scrollRef.current?.scrollResponderZoomTo?.({
+        x: 0,
+        y: 0,
+        width: windowWidth,
+        height: windowHeight,
+        animated,
+      });
+      zoomScaleRef.current = 1;
+      setIsZoomed(false);
+    },
+    [windowHeight, windowWidth],
+  );
+
+  // 滑到相邻图片后，将上一张已放大的图片静默复位到 1x
+  useEffect(() => {
+    if (!isActive && zoomScaleRef.current > 1.01) {
+      resetZoom(false);
+    }
+  }, [isActive, resetZoom]);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const size = cachedSize
+    ? fitContainer(cachedSize.width / cachedSize.height, {
+        width: windowWidth,
+        height: windowHeight,
+      })
+    : { width: windowWidth, height: Math.round(windowHeight * 0.82) };
+
+  const handleScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const nextScale = e.nativeEvent.zoomScale ?? 1;
+      zoomScaleRef.current = nextScale;
+      const zoomedNow = nextScale > 1.03;
+      setIsZoomed((prev) => {
+        if (prev !== zoomedNow && isActive) {
+          onZoomStateChange(zoomedNow);
+        }
+        return zoomedNow;
+      });
+
+      if (!zoomedNow && isActive) {
+        const pullY = Math.abs(e.nativeEvent.contentOffset.y);
+        const nextAlpha = Math.max(0.35, 0.94 - Math.min(pullY / 280, 0.58));
+        onVerticalDragAlpha(pullY > 2 ? nextAlpha : 0.94);
+      }
+    },
+    [isActive, onVerticalDragAlpha, onZoomStateChange],
+  );
+
+  const handleScrollEndDrag = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const currentScale = e.nativeEvent.zoomScale ?? zoomScaleRef.current;
+      if (currentScale <= 1.03) {
+        const pullY = Math.abs(e.nativeEvent.contentOffset.y);
+        const velY = Math.abs(e.nativeEvent.velocity?.y ?? 0);
+        if (pullY > PULL_DISMISS_OFFSET_PT || (pullY > 42 && velY > 1.35)) {
+          onClose();
+          return;
+        }
+        onVerticalDragAlpha(0.94);
+      }
+    },
+    [onClose, onVerticalDragAlpha],
+  );
+
+  const handleTouchStart = useCallback((e: GestureResponderEvent) => {
+    if (e.nativeEvent.touches.length !== 1) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      return;
+    }
+    touchDownRef.current = {
+      x: e.nativeEvent.pageX,
+      y: e.nativeEvent.pageY,
+      time: Date.now(),
+    };
+  }, []);
+
+  const handleTouchEnd = useCallback(
+    (e: GestureResponderEvent) => {
+      if (Date.now() < menuCooldownUntilRef.current) return;
+      if (e.nativeEvent.touches.length > 0) return;
+
+      const now = Date.now();
+      const dt = now - touchDownRef.current.time;
+      const moveDist = Math.hypot(
+        e.nativeEvent.pageX - touchDownRef.current.x,
+        e.nativeEvent.pageY - touchDownRef.current.y,
+      );
+      // 超过 260ms（长按弹出菜单）或移动超过 14pt（拖拽/滑动）不计为点按
+      if (dt > 260 || moveDist > 14) return;
+
+      const prevTap = lastTapRef.current;
+      const sincePrev = now - prevTap.time;
+      const tapGapDist = Math.hypot(
+        e.nativeEvent.pageX - prevTap.x,
+        e.nativeEvent.pageY - prevTap.y,
+      );
+
+      if (sincePrev <= DOUBLE_TAP_WINDOW_MS && tapGapDist <= DOUBLE_TAP_MAX_DIST) {
+        if (singleTapTimerRef.current) {
+          clearTimeout(singleTapTimerRef.current);
+          singleTapTimerRef.current = null;
+        }
+        lastTapRef.current = { x: 0, y: 0, time: 0 };
+        void Haptics.selectionAsync();
+
+        if (zoomScaleRef.current > 1.05) {
+          scrollRef.current?.scrollResponderZoomTo?.({
+            x: 0,
+            y: 0,
+            width: windowWidth,
+            height: windowHeight,
+            animated: true,
+          });
+        } else {
+          const rectW = windowWidth / DOUBLE_TAP_ZOOM_SCALE;
+          const rectH = windowHeight / DOUBLE_TAP_ZOOM_SCALE;
+          const targetX = Math.max(
+            0,
+            Math.min(windowWidth - rectW, e.nativeEvent.pageX - rectW / 2),
+          );
+          const targetY = Math.max(
+            0,
+            Math.min(windowHeight - rectH, e.nativeEvent.pageY - rectH / 2),
+          );
+          scrollRef.current?.scrollResponderZoomTo?.({
+            x: targetX,
+            y: targetY,
+            width: rectW,
+            height: rectH,
+            animated: true,
+          });
+        }
+        return;
+      }
+
+      lastTapRef.current = {
+        x: e.nativeEvent.pageX,
+        y: e.nativeEvent.pageY,
+        time: now,
+      };
+
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+      }
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        if (Date.now() < menuCooldownUntilRef.current) return;
+        onClose();
+      }, DOUBLE_TAP_WINDOW_MS);
+    },
+    [onClose, windowHeight, windowWidth],
+  );
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      style={{ width: windowWidth, height: windowHeight }}
+      contentContainerStyle={{
+        width: windowWidth,
+        height: windowHeight,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      minimumZoomScale={1}
+      maximumZoomScale={5}
+      bouncesZoom
+      bounces
+      alwaysBounceVertical={!isZoomed}
+      alwaysBounceHorizontal={false}
+      centerContent
+      pinchGestureEnabled
+      directionalLockEnabled={!isZoomed}
+      showsHorizontalScrollIndicator={false}
+      showsVerticalScrollIndicator={false}
+      contentInsetAdjustmentBehavior="never"
+      scrollEventThrottle={16}
+      onScroll={handleScroll}
+      onScrollEndDrag={handleScrollEndDrag}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
+      <View
+        style={{
+          width: windowWidth,
+          height: windowHeight,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <NativeMediaContextMenu
+          uri={uri}
+          allUris={allUris}
+          previewCornerRadius={0}
+          detectQrReady
+          onBeforeOpenBrowser={onClose}
+          onMenuActiveChange={(active) => {
+            if (active && singleTapTimerRef.current) {
+              clearTimeout(singleTapTimerRef.current);
+              singleTapTimerRef.current = null;
+            }
+            menuCooldownUntilRef.current = active ? Number.MAX_SAFE_INTEGER : Date.now() + 340;
+          }}
+          style={{ width: size.width, height: size.height }}
+        >
+          <Image
+            source={buildNodeSeekImageSource(uri)}
+            style={{ width: size.width, height: size.height }}
+            contentFit="contain"
+            transition={150}
+            onLoad={(e) => {
+              const { width, height } = e.source;
+              if (width > 0 && height > 0) {
+                onMeasureImage(uri, { width, height });
+              }
+            }}
+          />
+        </NativeMediaContextMenu>
+      </View>
+    </ScrollView>
+  );
+});
 
 interface ImageGalleryModalProps {
   uris: string[];
@@ -76,13 +361,23 @@ export function ImageGalleryModal({
   useNodeSeekCookieVersion();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const galleryRef = useRef<GalleryRefType>(null);
+  const iosPagerRef = useRef<FlatList<string>>(null);
   const thumbsRef = useRef<FlatList<string>>(null);
   const menuCooldownUntilRef = useRef(0);
   const [activeQrText, setActiveQrText] = useState('');
   const [, setSvgRasterTick] = useState(0);
+  const [isActivePageZoomed, setIsActivePageZoomed] = useState(false);
+  const [backdropAlpha, setBackdropAlpha] = useState(0.94);
 
   const visible = initialIndex !== null && uris.length > 0;
   const activeUri = visible ? (uris[activeIndex] ?? null) : null;
+
+  useEffect(() => {
+    if (visible) {
+      setIsActivePageZoomed(false);
+      setBackdropAlpha(0.94);
+    }
+  }, [visible, initialIndex]);
 
   // 预热画廊中尚未打开过的标签页 ANSI 终端报告与 SVG 报告（支持跨分栏左右翻页查看全部报告图）
   useEffect(() => {
@@ -163,10 +458,28 @@ export function ImageGalleryModal({
     (index: number) => {
       if (index === activeIndex) return;
       void Haptics.selectionAsync();
-      galleryRef.current?.setIndex(index);
+      setIsActivePageZoomed(false);
+      if (Platform.OS === 'ios') {
+        iosPagerRef.current?.scrollToIndex({ index, animated: false });
+      } else {
+        galleryRef.current?.setIndex(index);
+      }
       onIndexChange(index);
     },
     [activeIndex, onIndexChange],
+  );
+
+  const handleIosMomentumEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (windowWidth <= 0) return;
+      const page = Math.round(e.nativeEvent.contentOffset.x / windowWidth);
+      const clamped = Math.max(0, Math.min(uris.length - 1, page));
+      if (clamped !== activeIndex) {
+        setIsActivePageZoomed(false);
+        onIndexChange(clamped);
+      }
+    },
+    [activeIndex, onIndexChange, uris.length, windowWidth],
   );
 
   const renderGalleryItem = useCallback(
@@ -219,19 +532,57 @@ export function ImageGalleryModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <GestureHandlerRootView style={styles.backdrop}>
+      <GestureHandlerRootView
+        style={[styles.backdrop, { backgroundColor: `rgba(0, 0, 0, ${backdropAlpha})` }]}
+      >
         {initialIndex !== null ? (
-          <Gallery
-            ref={galleryRef}
-            data={uris}
-            keyExtractor={(uri, i) => `${i}-${uri}`}
-            initialIndex={initialIndex}
-            gap={16}
-            renderItem={renderGalleryItem}
-            onIndexChange={onIndexChange}
-            onTap={handleGalleryTap}
-            onSwipe={handleGallerySwipe}
-          />
+          Platform.OS === 'ios' ? (
+            <FlatList
+              ref={iosPagerRef}
+              data={uris}
+              keyExtractor={(uri, i) => `ios-zoom-${i}-${uri}`}
+              horizontal
+              pagingEnabled
+              scrollEnabled={!isActivePageZoomed && uris.length > 1}
+              showsHorizontalScrollIndicator={false}
+              initialScrollIndex={Math.max(0, Math.min(uris.length - 1, initialIndex))}
+              windowSize={3}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              getItemLayout={(_data, index) => ({
+                length: windowWidth,
+                offset: windowWidth * index,
+                index,
+              })}
+              onMomentumScrollEnd={handleIosMomentumEnd}
+              renderItem={({ item, index }) => (
+                <IosNativeZoomSlide
+                  uri={item}
+                  allUris={uris}
+                  isActive={index === activeIndex}
+                  windowWidth={windowWidth}
+                  windowHeight={windowHeight}
+                  cachedSize={knownSizes[item] ?? imageSizeCache.get(item)}
+                  onMeasureImage={onMeasureImage}
+                  onZoomStateChange={setIsActivePageZoomed}
+                  onVerticalDragAlpha={setBackdropAlpha}
+                  onClose={onClose}
+                />
+              )}
+            />
+          ) : (
+            <Gallery
+              ref={galleryRef}
+              data={uris}
+              keyExtractor={(uri, i) => `${i}-${uri}`}
+              initialIndex={initialIndex}
+              gap={16}
+              renderItem={renderGalleryItem}
+              onIndexChange={onIndexChange}
+              onTap={handleGalleryTap}
+              onSwipe={handleGallerySwipe}
+            />
+          )
         ) : null}
 
         {/* Top bar: close, page counter, native UIMenu / fallback menu */}
@@ -242,10 +593,15 @@ export function ImageGalleryModal({
           <Pressable
             hitSlop={10}
             onPress={onClose}
+            accessibilityRole="button"
             accessibilityLabel="关闭图片预览"
             style={({ pressed }) => [styles.iconBtn, { opacity: pressed ? 0.7 : 1 }]}
           >
-            <Ionicons name="close" size={22} color="#FFFFFF" />
+            {Platform.OS === 'ios' ? (
+              <SymbolView name="xmark" size={17} weight="semibold" tintColor="#FFFFFF" />
+            ) : (
+              <Ionicons name="close" size={22} color="#FFFFFF" />
+            )}
           </Pressable>
 
           {uris.length > 1 ? (
@@ -267,7 +623,7 @@ export function ImageGalleryModal({
                         systemName="ellipsis"
                         size={17}
                         color="#FFFFFF"
-                        modifiers={[frame({ width: 38, height: 38 })]}
+                        modifiers={[frame({ width: 44, height: 44 })]}
                       />
                     }
                   >
@@ -439,7 +795,7 @@ export function ImageGalleryModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    backgroundColor: 'rgba(0, 0, 0, 0.94)',
   },
   topBar: {
     position: 'absolute',
@@ -450,17 +806,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   iconBtnPlaceholder: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
   },
   counterPill: {
     paddingHorizontal: 12,

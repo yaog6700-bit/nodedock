@@ -150,12 +150,7 @@ function Base64DecodeSheetBody({
       ]}
     >
       <Toolbar>
-        <Form
-          modifiers={[
-            navigationTitle('Base64 解码'),
-            navigationBarTitleDisplayMode('inline'),
-          ]}
-        >
+        <Form modifiers={[navigationTitle('Base64 解码'), navigationBarTitleDisplayMode('inline')]}>
           <Section title="Base64 字符串">
             <TextField
               text={nativeText}
@@ -197,11 +192,7 @@ function Base64DecodeSheetBody({
                 <Button onPress={handleOpenLink}>
                   <HStack spacing={12}>
                     <SettingsIcon systemName="safari.fill" color="blue" />
-                    <Text
-                      modifiers={[
-                        foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                      ]}
-                    >
+                    <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'primary' })]}>
                       打开解码出的链接
                     </Text>
                     <Spacer />
@@ -216,12 +207,7 @@ function Base64DecodeSheetBody({
             </Section>
           ) : rawText.trim().length > 0 ? (
             <Section title="无法解码">
-              <Text
-                modifiers={[
-                  font({ textStyle: 'subheadline' }),
-                  foregroundStyle('#FF3B30'),
-                ]}
-              >
+              <Text modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle('#FF3B30')]}>
                 {result.error}
               </Text>
             </Section>

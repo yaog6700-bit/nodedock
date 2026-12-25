@@ -195,7 +195,9 @@ export function NativeStorageScreen() {
             <RNHostView matchContents={{ vertical: true }}>
               <View style={styles.barCard}>
                 <View style={styles.barHeaderRow}>
-                  <RNText style={[styles.barTitle, { color: colors.textPrimary }]}>NodeDock 缓存占用</RNText>
+                  <RNText style={[styles.barTitle, { color: colors.textPrimary }]}>
+                    NodeDock 缓存占用
+                  </RNText>
                   <RNText style={[styles.barBytes, { color: colors.textSecondary }]}>
                     {formatBytes(breakdown.clearableBytes)}
                   </RNText>
@@ -240,9 +242,7 @@ export function NativeStorageScreen() {
                 <Text
                   modifiers={[
                     foregroundStyle(
-                      canClearAll
-                        ? '#FF3B30'
-                        : { type: 'hierarchical', style: 'tertiary' },
+                      canClearAll ? '#FF3B30' : { type: 'hierarchical', style: 'tertiary' },
                     ),
                     font({ weight: 'semibold' }),
                   ]}
@@ -323,11 +323,7 @@ export function NativeStorageScreen() {
                   color="purple"
                 />
                 <Spacer />
-                <Text
-                  modifiers={[
-                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                  ]}
-                >
+                <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
                   {formatBytes(breakdown.imageCacheBytes)}
                 </Text>
               </HStack>
@@ -345,11 +341,7 @@ export function NativeStorageScreen() {
                   color="orange"
                 />
                 <Spacer />
-                <Text
-                  modifiers={[
-                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                  ]}
-                >
+                <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
                   {formatBytes(breakdown.otherCacheBytes)}
                 </Text>
               </HStack>
@@ -367,11 +359,7 @@ export function NativeStorageScreen() {
                   color="green"
                 />
                 <Spacer />
-                <Text
-                  modifiers={[
-                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                  ]}
-                >
+                <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
                   {formatBytes(breakdown.queryCacheBytes)}
                 </Text>
               </HStack>

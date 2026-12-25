@@ -21,6 +21,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { NativeSegmentedControl, type SegmentOption } from '@/components/NativeSegmentedControl';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { SplitLayout } from '@/components/SplitLayout';
 import { SplitTopicPane } from '@/components/SplitTopicPane';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
@@ -149,166 +150,156 @@ export default function HotListScreen() {
   const listPane = (
     <View style={styles.paneContainer}>
       <LegendList
-      data={visibleItems}
-      extraData={selectedTopicId}
-      keyExtractor={(item) => `${activeKind}-${item.id}`}
-      estimatedItemSize={106}
-      recycleItems
-      style={{ backgroundColor: colors.canvas }}
-      contentContainerStyle={[
-        styles.listContent,
-        { paddingBottom: insets.bottom + spacing.xl },
-      ]}
-      ListHeaderComponent={listHeader}
-      refreshControl={pullToRefresh.refreshControl}
-      renderItem={({ item, index }) => {
-        const rank = index + 1;
-        const rankStyle = getRankBadgeStyle(rank);
-        const isSelected = selectedTopicId === item.id;
+        data={visibleItems}
+        extraData={selectedTopicId}
+        keyExtractor={(item) => `${activeKind}-${item.id}`}
+        estimatedItemSize={106}
+        recycleItems
+        contentInsetAdjustmentBehavior="automatic"
+        style={{ backgroundColor: colors.canvas }}
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
+        ListHeaderComponent={listHeader}
+        refreshControl={pullToRefresh.refreshControl}
+        renderItem={({ item, index }) => {
+          const rank = index + 1;
+          const rankStyle = getRankBadgeStyle(rank);
+          const isSelected = selectedTopicId === item.id;
 
-        return (
-          <Pressable
-            onPress={() => handleOpenTopic(item)}
-            style={({ pressed }) => [
-              styles.rowCard,
-              {
-                backgroundColor: pressed
-                  ? colors.surface2
-                  : isSelected
-                    ? `${colors.brand}12`
-                    : colors.card,
-                borderColor: isSelected ? `${colors.brand}45` : colors.divider,
-              },
-            ]}
-          >
-            <View style={[styles.rankBadge, { backgroundColor: rankStyle.bgColor }]}>
-              <Text
-                style={[
-                  styles.rankText,
-                  rank <= 3 && styles.rankTopText,
-                  { color: rankStyle.textColor },
-                ]}
-                maxFontSizeMultiplier={1.25}
-              >
-                {rank}
-              </Text>
-            </View>
-
-            <View style={styles.rowBody}>
-              <Text
-                style={[
-                  scaledTypography.body,
-                  styles.titleText,
-                  { color: colors.textPrimary },
-                ]}
-                numberOfLines={2}
-              >
-                {item.title}
-              </Text>
-
-              {item.summaryText ? (
+          return (
+            <Pressable
+              onPress={() => handleOpenTopic(item)}
+              style={({ pressed }) => [
+                styles.rowCard,
+                {
+                  backgroundColor: pressed
+                    ? colors.surface2
+                    : isSelected
+                      ? `${colors.brand}12`
+                      : colors.card,
+                  borderColor: isSelected ? `${colors.brand}45` : colors.divider,
+                },
+              ]}
+            >
+              <View style={[styles.rankBadge, { backgroundColor: rankStyle.bgColor }]}>
                 <Text
-                  style={[styles.summaryText, { color: colors.textSecondary }]}
-                  numberOfLines={1}
+                  style={[
+                    styles.rankText,
+                    rank <= 3 && styles.rankTopText,
+                    { color: rankStyle.textColor },
+                  ]}
+                  maxFontSizeMultiplier={1.25}
                 >
-                  {item.summaryText}
+                  {rank}
                 </Text>
-              ) : null}
+              </View>
 
-              <View style={styles.footerRow}>
-                <View style={styles.authorGroup}>
-                  {item.member?.username ? (
-                    <>
-                      <AvatarImage
-                        uri={item.member.avatar}
-                        style={[styles.avatar, { backgroundColor: colors.surface2 }]}
-                        fallbackStyle={[styles.avatar, { backgroundColor: colors.surface2 }]}
-                        iconSize={10}
-                      />
-                      <Text
-                        style={[styles.metaAuthor, { color: colors.textSecondary }]}
-                        numberOfLines={1}
+              <View style={styles.rowBody}>
+                <Text
+                  style={[scaledTypography.body, styles.titleText, { color: colors.textPrimary }]}
+                  numberOfLines={2}
+                >
+                  {item.title}
+                </Text>
+
+                {item.summaryText ? (
+                  <Text
+                    style={[styles.summaryText, { color: colors.textSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {item.summaryText}
+                  </Text>
+                ) : null}
+
+                <View style={styles.footerRow}>
+                  <View style={styles.authorGroup}>
+                    {item.member?.username ? (
+                      <>
+                        <AvatarImage
+                          uri={item.member.avatar}
+                          style={[styles.avatar, { backgroundColor: colors.surface2 }]}
+                          fallbackStyle={[styles.avatar, { backgroundColor: colors.surface2 }]}
+                          iconSize={10}
+                        />
+                        <Text
+                          style={[styles.metaAuthor, { color: colors.textSecondary }]}
+                          numberOfLines={1}
+                        >
+                          {item.member.username}
+                        </Text>
+                      </>
+                    ) : null}
+
+                    {item.node?.title ? (
+                      <Pressable
+                        hitSlop={6}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          if (item.node?.name) handleOpenNode(item.node.name);
+                        }}
+                        style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
                       >
-                        {item.member.username}
-                      </Text>
-                    </>
-                  ) : null}
+                        <Text
+                          style={[styles.nodePillText, { color: colors.textSecondary }]}
+                          numberOfLines={1}
+                        >
+                          {item.node.title}
+                        </Text>
+                      </Pressable>
+                    ) : null}
 
-                  {item.node?.title ? (
-                    <Pressable
-                      hitSlop={6}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        if (item.node?.name) handleOpenNode(item.node.name);
-                      }}
-                      style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
-                    >
-                      <Text
-                        style={[styles.nodePillText, { color: colors.textSecondary }]}
-                        numberOfLines={1}
-                      >
-                        {item.node.title}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-
-                  {item.created > 0 ? (
-                    <Text style={[styles.metaStatText, { color: colors.textTertiary }]}>
-                      {formatRelativeTime(item.created)}
-                    </Text>
-                  ) : null}
-                </View>
-
-                <View style={styles.statsGroup}>
-                  {typeof item.views === 'number' && item.views > 0 ? (
-                    <View style={styles.statItem}>
-                      <Ionicons name="eye-outline" size={11.5} color={colors.textTertiary} />
+                    {item.created > 0 ? (
                       <Text style={[styles.metaStatText, { color: colors.textTertiary }]}>
-                        {formatCount(item.views)}
+                        {formatRelativeTime(item.created)}
                       </Text>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.statItem}>
-                    <Ionicons name="chatbubble-outline" size={11} color={colors.textTertiary} />
-                    <Text style={[styles.metaStatText, { color: colors.textTertiary }]}>
-                      {formatCount(item.replies)}
-                    </Text>
+                    ) : null}
                   </View>
 
-                  {item.hotScore > 0 ? (
+                  <View style={styles.statsGroup}>
+                    {typeof item.views === 'number' && item.views > 0 ? (
+                      <View style={styles.statItem}>
+                        <Ionicons name="eye-outline" size={11.5} color={colors.textTertiary} />
+                        <Text style={[styles.metaStatText, { color: colors.textTertiary }]}>
+                          {formatCount(item.views)}
+                        </Text>
+                      </View>
+                    ) : null}
+
                     <View style={styles.statItem}>
-                      <Ionicons name="flame" size={11.5} color={colors.brand} />
-                      <Text style={[styles.hotScoreText, { color: colors.brand }]}>
-                        {formatHotScore(item.hotScore)}
+                      <Ionicons name="chatbubble-outline" size={11} color={colors.textTertiary} />
+                      <Text style={[styles.metaStatText, { color: colors.textTertiary }]}>
+                        {formatCount(item.replies)}
                       </Text>
                     </View>
-                  ) : null}
+
+                    {item.hotScore > 0 ? (
+                      <View style={styles.statItem}>
+                        <Ionicons name="flame" size={11.5} color={colors.brand} />
+                        <Text style={[styles.hotScoreText, { color: colors.brand }]}>
+                          {formatHotScore(item.hotScore)}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                 </View>
               </View>
-            </View>
-          </Pressable>
-        );
-      }}
-      ListEmptyComponent={
-        isLoading || isRefetching ? (
-          <TopicListSkeleton count={7} />
-        ) : error ? (
-          <EmptyState
-            icon="cloud-offline-outline"
-            title="热榜加载失败"
-            description={error instanceof Error ? error.message : '请检查网络后下拉重试'}
-            actionLabel="重试"
-            onAction={() => void handleManualRefresh()}
-          />
-        ) : (
-          <EmptyState
-            icon="flame-outline"
-            title="暂无热榜内容"
-            description="稍后下拉刷新看看"
-          />
-        )
-      }
+            </Pressable>
+          );
+        }}
+        ListEmptyComponent={
+          isLoading || isRefetching ? (
+            <TopicListSkeleton count={7} />
+          ) : error ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="热榜加载失败"
+              description={error instanceof Error ? error.message : '请检查网络后下拉重试'}
+              actionLabel="重试"
+              onAction={() => void handleManualRefresh()}
+            />
+          ) : (
+            <EmptyState icon="flame-outline" title="暂无热榜内容" description="稍后下拉刷新看看" />
+          )
+        }
       />
       <RefreshFeedbackPill
         refreshing={pullToRefresh.refreshing}
@@ -320,7 +311,7 @@ export default function HotListScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '社区热榜' }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions('社区热榜', colors.isDark)} />
       {splitPane.isSplitMode ? (
         <SplitLayout
           leftWidth={getSplitLeftPaneWidth(splitPane.width, LIST_SPLIT_PANE_WIDTH)}

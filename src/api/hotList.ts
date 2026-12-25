@@ -203,6 +203,12 @@ export async function fetchRemoteHotList(
     customFetch?: typeof fetch;
   },
 ): Promise<HotListSnapshot> {
+  if (options?.signal?.aborted) {
+    const abortErr = new Error('The operation was aborted.');
+    abortErr.name = 'AbortError';
+    return Promise.reject(abortErr);
+  }
+
   const meta = HOT_LIST_META_MAP[kind];
   const cached = memorySnapshots.get(kind);
   const nowMs = Date.now();
@@ -223,7 +229,11 @@ export async function fetchRemoteHotList(
   const task = (async (): Promise<HotListSnapshot> => {
     const fetchImpl = options?.customFetch ?? fetch;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REMOTE_TIMEOUT_MS);
 
     const onExternalAbort = () => controller.abort();
     options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
@@ -264,6 +274,9 @@ export async function fetchRemoteHotList(
       }
       if (cached && cached.source === 'remote' && cached.items.length > 0) {
         return cached;
+      }
+      if (timedOut) {
+        throw new Error(`Hot list request timed out after ${REMOTE_TIMEOUT_MS}ms`);
       }
       throw err;
     } finally {

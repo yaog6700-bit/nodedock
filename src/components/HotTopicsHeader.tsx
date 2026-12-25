@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   type AppStateStatus,
@@ -28,6 +28,7 @@ import { ScrollViewMarker } from 'react-native-screens/experimental';
 
 import { useTrendingTopics, type TopicSummary } from '@/api';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
+import { useIsTopicRead } from '@/store/BrowsingHistoryProvider';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -46,7 +47,6 @@ const MIN_CARD_WIDTH = 224;
 const MAX_CARD_WIDTH = 304;
 const CARD_HEIGHT = 136;
 const AUTO_SCROLL_INTERVAL_MS = 4500;
-const AUTO_SCROLL_TICK_MS = 500;
 const SKELETON_ITEMS = [0, 1];
 
 interface RankedHotTopic {
@@ -86,7 +86,7 @@ const ORB_SECONDARY_POSITIONS = [
   { bottom: -44, left: 16 },
 ] as const;
 
-function HotTopicCard({
+const HotTopicCard = React.memo(function HotTopicCard({
   topic,
   rank,
   posterEnabled,
@@ -98,6 +98,7 @@ function HotTopicCard({
   onPress,
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
+  const isRead = useIsTopicRead(topic.id);
   const [imageState, setImageState] = useState<{
     uri?: string;
     status: 'idle' | 'loaded' | 'error';
@@ -296,7 +297,13 @@ function HotTopicCard({
               </View>
             </View>
 
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: isRead ? colors.textVisited : colors.textPrimary },
+              ]}
+              numberOfLines={2}
+            >
               {topic.title}
             </Text>
 
@@ -314,7 +321,7 @@ function HotTopicCard({
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 interface PaginationDotProps {
   index: number;
@@ -326,7 +333,7 @@ interface PaginationDotProps {
   onPress: (index: number) => void;
 }
 
-function PaginationDot({
+const PaginationDot = React.memo(function PaginationDot({
   index,
   targetOffset,
   snapInterval,
@@ -356,7 +363,7 @@ function PaginationDot({
       <Animated.View style={[styles.dot, animatedStyle]} />
     </Pressable>
   );
-}
+});
 
 export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHeaderProps) {
   const { colors } = useAppTheme();
@@ -365,11 +372,7 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const [activeIndex, setActiveIndex] = useState(0);
 
   const { data, isLoading, isRefetching } = useTrendingTopics(12);
-  const {
-    enabled: imageServiceEnabled,
-    useCustomServer,
-    getTopicImageUrl,
-  } = useImageService();
+  const { enabled: imageServiceEnabled, useCustomServer, getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden, isTitleBlocked } = useModeration();
   useNodeSeekCookieVersion();
 
@@ -381,7 +384,8 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const isFocusedRef = useRef(true);
   const isAppActiveRef = useRef(AppState.currentState === 'active');
   const isDraggingRef = useRef(false);
-  const lastInteractionAtRef = useRef(0);
+  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapOffsetsRef = useRef<number[]>([]);
 
   const handleWrapperLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -429,14 +433,73 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
     setActiveIndex(nextIndex);
   }, []);
 
+  useEffect(() => {
+    snapOffsetsRef.current = snapOffsets;
+  }, [snapOffsets]);
+
+  const clearAutoScrollTimer = useCallback(() => {
+    if (autoScrollTimerRef.current !== null) {
+      clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleAutoScroll = useCallback(() => {
+    const armTimer = () => {
+      clearAutoScrollTimer();
+      const offsets = snapOffsetsRef.current;
+      if (
+        offsets.length <= 1 ||
+        !isFocusedRef.current ||
+        !isAppActiveRef.current ||
+        isDraggingRef.current
+      ) {
+        return;
+      }
+
+      autoScrollTimerRef.current = setTimeout(() => {
+        autoScrollTimerRef.current = null;
+        const latestOffsets = snapOffsetsRef.current;
+        if (
+          latestOffsets.length <= 1 ||
+          !isFocusedRef.current ||
+          !isAppActiveRef.current ||
+          isDraggingRef.current
+        ) {
+          return;
+        }
+
+        const currentIdx = Math.min(activeIndexRef.current, latestOffsets.length - 1);
+        const currentOffset = latestOffsets[currentIdx] ?? 0;
+
+        let nextIdx = 0;
+        for (let i = currentIdx + 1; i < latestOffsets.length; i += 1) {
+          if (latestOffsets[i] > currentOffset + 1) {
+            nextIdx = i;
+            break;
+          }
+        }
+
+        const nextOffset = latestOffsets[nextIdx] ?? 0;
+        activeIndexRef.current = nextIdx;
+        setActiveIndex(nextIdx);
+        scrollRef.current?.scrollTo({ x: nextOffset, animated: true });
+        armTimer();
+      }, AUTO_SCROLL_INTERVAL_MS);
+    };
+
+    armTimer();
+  }, [clearAutoScrollTimer, scrollRef]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
-      lastInteractionAtRef.current = Date.now();
+      scheduleAutoScroll();
       return () => {
         isFocusedRef.current = false;
+        clearAutoScrollTimer();
       };
-    }, []),
+    }, [clearAutoScrollTimer, scheduleAutoScroll]),
   );
 
   useEffect(() => {
@@ -444,44 +507,24 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
       const isActive = nextState === 'active';
       isAppActiveRef.current = isActive;
       if (isActive) {
-        lastInteractionAtRef.current = Date.now();
+        scheduleAutoScroll();
+      } else {
+        clearAutoScrollTimer();
       }
     });
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [clearAutoScrollTimer, scheduleAutoScroll]);
 
   useEffect(() => {
-    if (snapOffsets.length <= 1) return;
-    lastInteractionAtRef.current = Date.now();
-
-    const timer = setInterval(() => {
-      if (!isFocusedRef.current || !isAppActiveRef.current || isDraggingRef.current) return;
-      if (Date.now() - lastInteractionAtRef.current < AUTO_SCROLL_INTERVAL_MS) return;
-
-      const currentIdx = Math.min(activeIndexRef.current, snapOffsets.length - 1);
-      const currentOffset = snapOffsets[currentIdx] ?? 0;
-
-      let nextIdx = 0;
-      for (let i = currentIdx + 1; i < snapOffsets.length; i += 1) {
-        if (snapOffsets[i] > currentOffset + 1) {
-          nextIdx = i;
-          break;
-        }
-      }
-
-      const nextOffset = snapOffsets[nextIdx] ?? 0;
-      lastInteractionAtRef.current = Date.now();
-      activeIndexRef.current = nextIdx;
-      setActiveIndex(nextIdx);
-      scrollRef.current?.scrollTo({ x: nextOffset, animated: true });
-    }, AUTO_SCROLL_TICK_MS);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [snapOffsets, scrollRef]);
+    if (snapOffsets.length <= 1) {
+      clearAutoScrollTimer();
+      return;
+    }
+    scheduleAutoScroll();
+    return clearAutoScrollTimer;
+  }, [clearAutoScrollTimer, scheduleAutoScroll, snapOffsets]);
 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -510,13 +553,13 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
 
   const handleScrollBeginDrag = useCallback(() => {
     isDraggingRef.current = true;
-    lastInteractionAtRef.current = Date.now();
-  }, []);
+    clearAutoScrollTimer();
+  }, [clearAutoScrollTimer]);
 
   const handleScrollEnd = useCallback(() => {
     isDraggingRef.current = false;
-    lastInteractionAtRef.current = Date.now();
-  }, []);
+    scheduleAutoScroll();
+  }, [scheduleAutoScroll]);
 
   const openTopic = useOpenTopic(onSelectTopic);
   const handlePressTopic = useCallback(
@@ -533,12 +576,12 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
       const offset = snapOffsets[index];
       if (offset === undefined) return;
       void Haptics.selectionAsync();
-      lastInteractionAtRef.current = Date.now();
       activeIndexRef.current = index;
       scrollRef.current?.scrollTo({ x: offset, animated: true });
       setActiveIndex(index);
+      scheduleAutoScroll();
     },
-    [snapOffsets, scrollRef],
+    [snapOffsets, scrollRef, scheduleAutoScroll],
   );
 
   const showSkeleton = (isLoading || isRefetching) && hotTopics.length === 0;
@@ -589,7 +632,8 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
             </View>
           ))
         : hotTopics.map(({ topic, rank }, index) => {
-            const customUri = getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
+            const customUri =
+              getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
             const bgUri = customUri ?? (smartCoverEnabled ? extractedCovers[topic.id] : undefined);
             const posterEnabled =
               Boolean(getBackgroundUri) ||

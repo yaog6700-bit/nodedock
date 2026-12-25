@@ -64,16 +64,25 @@ export function useInTopicFind({
     () => (findState ? findInFloors(buildSearchableFloors(), findState.query) : []),
     [buildSearchableFloors, findState],
   );
-  const activeFindMatch = findState ? findMatches[findState.index] : undefined;
+  const clampedFindState = useMemo(() => {
+    if (!findState) return null;
+    const clampedIndex =
+      findMatches.length > 0 ? Math.min(Math.max(0, findState.index), findMatches.length - 1) : 0;
+    return clampedIndex === findState.index
+      ? findState
+      : { query: findState.query, index: clampedIndex };
+  }, [findMatches.length, findState]);
+  const activeFindMatch =
+    clampedFindState && findMatches.length > 0 ? findMatches[clampedFindState.index] : undefined;
 
   const goToFindMatch = useCallback(
     (nextIndex: number) => {
-      if (!findState || findMatches.length === 0) return;
+      if (!clampedFindState || findMatches.length === 0) return;
       const index = (nextIndex + findMatches.length) % findMatches.length;
-      setFindState({ query: findState.query, index });
+      setFindState({ query: clampedFindState.query, index });
       requestJumpToFloor(findMatches[index].floor, 'user');
     },
-    [findMatches, findState, requestJumpToFloor],
+    [clampedFindState, findMatches, requestJumpToFloor],
   );
 
   const handleOpenFind = useCallback(() => {
@@ -129,7 +138,7 @@ export function useInTopicFind({
   }, [displayRows, opUsername, requestJumpToFloor, topic?.content, topic?.contentRendered]);
 
   return {
-    findState,
+    findState: clampedFindState,
     findMatches,
     activeFindMatch,
     goToFindMatch,

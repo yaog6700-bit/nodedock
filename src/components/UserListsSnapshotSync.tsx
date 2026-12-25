@@ -1,8 +1,4 @@
-import {
-  hashKey,
-  useQueryClient,
-  type InfiniteData,
-} from '@tanstack/react-query';
+import { hashKey, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
@@ -141,8 +137,7 @@ export function UserListsSnapshotSync() {
 
         const repliesKey = USER_LISTS_SNAPSHOT_KEY_BUILDERS.memberRepliesKey(resolvedUsername);
         const repliesState = queryClient.getQueryState(repliesKey);
-        const repliesData =
-          queryClient.getQueryData<InfiniteData<MemberRepliesResult>>(repliesKey);
+        const repliesData = queryClient.getQueryData<InfiniteData<MemberRepliesResult>>(repliesKey);
         if (
           repliesState?.status === 'success' &&
           repliesState.dataUpdatedAt > USER_LISTS_STALE_UPDATED_AT &&

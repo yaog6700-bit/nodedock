@@ -26,8 +26,8 @@ export interface AppIconAsset {
 
 // Names must match the alternate icons declared in app.json; null restores the primary icon (AppIcon).
 const ALL_APP_ICONS: readonly AppIconAsset[] = [
-  { name: null, label: '企鹅经典（默认）', source: require('@/assets/app-icons/dark-1.png') },
-  { name: 'Loupe', label: '光学透镜', source: require('@/assets/app-icons/loupe.png') },
+  { name: null, label: '光学透镜（默认）', source: require('@/assets/app-icons/loupe.png') },
+  { name: 'Penguin', label: '企鹅经典', source: require('@/assets/app-icons/dark-1.png') },
 ];
 
 export function getCurrentAppIconAsset(): AppIconAsset {
@@ -60,7 +60,6 @@ export function AppIconPicker() {
         const activeName = appIcons.current.getAppIconName();
         // If user previously selected a removed alternate icon, gracefully reset to default
         if (activeName && !ALL_APP_ICONS.some((item) => item.name === activeName)) {
-          void appIcons.current.setAlternateAppIcon(null).catch(() => {});
           setCurrentIcon(null);
         } else {
           setCurrentIcon(activeName);

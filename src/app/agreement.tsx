@@ -4,15 +4,7 @@ import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import React, { useEffect, useState } from 'react';
-import {
-  BackHandler,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -156,29 +148,21 @@ export default function WelcomeAgreementScreen() {
         {/* Hero App Icon with Breathing Brand Halo */}
         <Animated.View
           entering={
-            reducedMotion
-              ? undefined
-              : ZoomIn.duration(420).springify().damping(17).stiffness(160)
+            reducedMotion ? undefined : ZoomIn.duration(420).springify().damping(17).stiffness(160)
           }
           style={styles.heroWrap}
         >
           <View style={styles.iconStage}>
             <Animated.View
               pointerEvents="none"
-              style={[
-                styles.iconHalo,
-                { backgroundColor: colors.brand },
-                haloAnimatedStyle,
-              ]}
+              style={[styles.iconHalo, { backgroundColor: colors.brand }, haloAnimatedStyle]}
             />
             <View
               style={[
                 styles.iconShadowBox,
                 {
                   shadowColor: colors.isDark ? '#000000' : colors.brand,
-                  borderColor: colors.isDark
-                    ? 'rgba(255, 255, 255, 0.14)'
-                    : 'rgba(0, 0, 0, 0.08)',
+                  borderColor: colors.isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
                 },
               ]}
             >
@@ -190,9 +174,7 @@ export default function WelcomeAgreementScreen() {
         {/* Apple-style Two-line Welcome Title */}
         <Animated.View
           entering={
-            reducedMotion
-              ? undefined
-              : FadeInDown.delay(70).springify().damping(19).stiffness(155)
+            reducedMotion ? undefined : FadeInDown.delay(70).springify().damping(19).stiffness(155)
           }
           style={styles.titleBlock}
         >
@@ -249,9 +231,7 @@ export default function WelcomeAgreementScreen() {
       {/* Bottom Pinned Legal Links + Primary CTA */}
       <Animated.View
         entering={
-          reducedMotion
-            ? undefined
-            : FadeInDown.delay(410).springify().damping(20).stiffness(160)
+          reducedMotion ? undefined : FadeInDown.delay(410).springify().damping(20).stiffness(160)
         }
         style={[
           styles.footer,
@@ -280,8 +260,8 @@ export default function WelcomeAgreementScreen() {
               style={[styles.legalLink, { color: colors.brand }]}
             >
               《用户协议与社区规范》
-            </Text>
-            {' '}及{' '}
+            </Text>{' '}
+            及{' '}
             <Text
               onPress={() => handleOpenLegal('privacy')}
               style={[styles.legalLink, { color: colors.brand }]}

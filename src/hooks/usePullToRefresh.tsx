@@ -152,8 +152,7 @@ export function usePullToRefresh({
     runRefresh(false);
   }, [runRefresh]);
 
-  const shouldHideIosWheel =
-    Platform.OS === 'ios' && (hideIosNativeSpinner ?? Boolean(getItemIds));
+  const shouldHideIosWheel = Platform.OS === 'ios' && (hideIosNativeSpinner ?? Boolean(getItemIds));
 
   const refreshControl = useMemo<ReactElement<RefreshControlProps> | undefined>(() => {
     if (!enabled) return undefined;

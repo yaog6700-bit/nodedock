@@ -34,8 +34,7 @@ function isNodeSeekUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     return (
-      parsed.protocol === 'https:' &&
-      (host === 'nodeseek.com' || host.endsWith('.nodeseek.com'))
+      parsed.protocol === 'https:' && (host === 'nodeseek.com' || host.endsWith('.nodeseek.com'))
     );
   } catch {
     return false;
@@ -56,6 +55,8 @@ interface LoadWaiter {
     result: { ok: true; url: string } | { ok: false; reason: string; message?: string },
   ) => void;
   timer: ReturnType<typeof setTimeout>;
+  expectedCleanUrl?: string;
+  acceptAnyNodeSeekPage?: boolean;
 }
 
 interface PendingBridgeCall {
@@ -69,6 +70,7 @@ export function NodeSeekWebActionHost() {
   // Never pass 'about:blank' as source.uri on iOS: RNCWebView treats non-http(s) URIs as file URLs
   // and calls WKWebView.loadFileURL, which throws NSInvalidArgumentException.
   const [targetUri, setTargetUri] = useState<string | null>(null);
+  const [webViewInstanceKey, setWebViewInstanceKey] = useState(0);
   if (!hasWebSession && targetUri !== null) {
     setTargetUri(null);
   }
@@ -98,10 +100,28 @@ export function NodeSeekWebActionHost() {
     outcome: { ok: true; url: string } | { ok: false; reason: string; message?: string },
   ) => {
     const waiters = Array.from(loadWaitersRef.current);
-    loadWaitersRef.current.clear();
+    if (!outcome.ok) {
+      loadWaitersRef.current.clear();
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+        w.resolve(outcome);
+      }
+      return;
+    }
+
+    const finalClean = stripHash(outcome.url);
+    const activeTargetClean = currentTargetRef.current ? stripHash(currentTargetRef.current) : '';
     for (const w of waiters) {
-      clearTimeout(w.timer);
-      w.resolve(outcome);
+      const matched =
+        (w.acceptAnyNodeSeekPage && isNodeSeekUrl(outcome.url)) ||
+        !w.expectedCleanUrl ||
+        finalClean === w.expectedCleanUrl ||
+        activeTargetClean === w.expectedCleanUrl;
+      if (matched) {
+        loadWaitersRef.current.delete(w);
+        clearTimeout(w.timer);
+        w.resolve(outcome);
+      }
     }
   };
 
@@ -127,6 +147,23 @@ export function NodeSeekWebActionHost() {
             return;
           }
 
+          const nextClean = stripHash(nextUrl);
+          for (const existing of Array.from(loadWaitersRef.current)) {
+            if (
+              !existing.acceptAnyNodeSeekPage &&
+              existing.expectedCleanUrl &&
+              existing.expectedCleanUrl !== nextClean
+            ) {
+              loadWaitersRef.current.delete(existing);
+              clearTimeout(existing.timer);
+              existing.resolve({
+                ok: false,
+                reason: 'navigation_superseded',
+                message: '页面导航已被新操作接管',
+              });
+            }
+          }
+
           const timer = setTimeout(() => {
             for (const w of loadWaitersRef.current) {
               if (w.resolve === resolve) {
@@ -134,10 +171,19 @@ export function NodeSeekWebActionHost() {
                 break;
               }
             }
-            resolve({ ok: false, reason: 'page_load_timeout', message: '页面加载超时，请稍后重试' });
+            resolve({
+              ok: false,
+              reason: 'page_load_timeout',
+              message: '页面加载超时，请稍后重试',
+            });
           }, timeoutMs);
 
-          loadWaitersRef.current.add({ resolve, timer });
+          loadWaitersRef.current.add({
+            resolve,
+            timer,
+            expectedCleanUrl: nextClean,
+            acceptAnyNodeSeekPage: false,
+          });
           isLoadingRef.current = true;
           loadedUrlRef.current = '';
 
@@ -146,8 +192,10 @@ export function NodeSeekWebActionHost() {
             stripHash(currentTargetRef.current) === stripHash(nextUrl) &&
             webViewRef.current
           ) {
+            currentTargetRef.current = nextUrl;
+            // 同路径刷新必须显式触发 reload()，否则当旧页面带 #楼层 hash 时仅调 location.replace 可能只触发 hashchange 而不触发 onLoadEnd，导致 isLoadingRef 卡死
             webViewRef.current.injectJavaScript(
-              `window.location.replace(${JSON.stringify(nextUrl)}); true;`,
+              `if (window.location.hash) { history.replaceState(null, '', ${JSON.stringify(nextUrl)}); } window.location.reload(); true;`,
             );
           } else {
             currentTargetRef.current = nextUrl;
@@ -160,7 +208,11 @@ export function NodeSeekWebActionHost() {
       isReady: () => true,
       prewarm: (url: string) => {
         if (!isNodeSeekUrl(url)) return;
-        if (activeWriteCountRef.current > 0 || pendingCallsRef.current.size > 0 || isLoadingRef.current) {
+        if (
+          activeWriteCountRef.current > 0 ||
+          pendingCallsRef.current.size > 0 ||
+          isLoadingRef.current
+        ) {
           return;
         }
         if (loadedUrlRef.current && stripHash(loadedUrlRef.current) === stripHash(url)) return;
@@ -173,6 +225,13 @@ export function NodeSeekWebActionHost() {
       },
       execute: async (task: WebActionTask): Promise<WebActionBridgeResult> => {
         const isReadOnlyShared = Boolean(task.readOnlyShared);
+        if (isReadOnlyShared && activeWriteCountRef.current > 0) {
+          return {
+            ok: false,
+            reason: 'busy_writing',
+            message: '正在执行交互操作',
+          };
+        }
         if (!isReadOnlyShared) {
           activeWriteCountRef.current += 1;
         }
@@ -197,8 +256,7 @@ export function NodeSeekWebActionHost() {
 
           if (!canReuseCurrent) {
             let loadOutcome:
-              | { ok: true; url: string }
-              | { ok: false; reason: string; message?: string };
+              { ok: true; url: string } | { ok: false; reason: string; message?: string };
 
             const canWaitOnInFlight =
               !task.forceReload &&
@@ -209,20 +267,28 @@ export function NodeSeekWebActionHost() {
 
             if (canWaitOnInFlight) {
               loadOutcome = await new Promise((resolve) => {
-                const timer = setTimeout(() => {
-                  for (const w of loadWaitersRef.current) {
-                    if (w.resolve === resolve) {
-                      loadWaitersRef.current.delete(w);
-                      break;
+                const timer = setTimeout(
+                  () => {
+                    for (const w of loadWaitersRef.current) {
+                      if (w.resolve === resolve) {
+                        loadWaitersRef.current.delete(w);
+                        break;
+                      }
                     }
-                  }
-                  resolve({
-                    ok: false,
-                    reason: 'page_load_timeout',
-                    message: '页面加载超时，请稍后重试',
-                  });
-                }, Math.min(14_000, task.timeoutMs));
-                loadWaitersRef.current.add({ resolve, timer });
+                    resolve({
+                      ok: false,
+                      reason: 'page_load_timeout',
+                      message: '页面加载超时，请稍后重试',
+                    });
+                  },
+                  Math.min(14_000, task.timeoutMs),
+                );
+                loadWaitersRef.current.add({
+                  resolve,
+                  timer,
+                  expectedCleanUrl: desiredClean,
+                  acceptAnyNodeSeekPage: Boolean(task.reuseAnyNodeSeekPage),
+                });
               });
             } else if (isReadOnlyShared && activeWriteCountRef.current > 0) {
               // Never let a background read-only fetch hijack top-level WebView URL while a write action is running!
@@ -245,6 +311,14 @@ export function NodeSeekWebActionHost() {
 
             // Give ES module scripts (Vue / CodeMirror) a brief tick to mount after loadEnd
             await new Promise((r) => setTimeout(r, 220));
+          }
+
+          if (isReadOnlyShared && activeWriteCountRef.current > 0) {
+            return {
+              ok: false,
+              reason: 'busy_writing',
+              message: '正在执行交互操作',
+            };
           }
 
           const handle = webViewRef.current;
@@ -270,12 +344,14 @@ export function NodeSeekWebActionHost() {
             handle.injectJavaScript(task.buildScript(task.requestId, task.timeoutMs));
           });
 
-          if (task.refreshAfterSuccess && result.ok && isNodeSeekUrl(task.targetUrl)) {
+          if (task.invalidateAfterSuccess && result.ok) {
+            loadedUrlRef.current = '';
+          } else if (task.refreshAfterSuccess && result.ok && isNodeSeekUrl(task.targetUrl)) {
             currentTargetRef.current = task.targetUrl;
             loadedUrlRef.current = '';
             isLoadingRef.current = true;
             handle.injectJavaScript(
-              `window.location.replace(${JSON.stringify(task.targetUrl)}); true;`,
+              `if (window.location.hash) { history.replaceState(null, '', ${JSON.stringify(task.targetUrl)}); } window.location.reload(); true;`,
             );
           }
 
@@ -386,11 +462,40 @@ export function NodeSeekWebActionHost() {
 
   const handleError = () => {
     isLoadingRef.current = false;
+    loadedUrlRef.current = '';
     settleLoadWaiters({
       ok: false,
       reason: 'network_error',
       message: '页面加载失败，请检查网络连接',
     });
+  };
+
+  // iOS 在后台或内存紧张时会回收离屏 WKWebView 的 WebContent 进程；
+  // 必须清理旧存活状态并递增 key 重建实例，否则后续注入脚本会一直落入死进程超时直到重启 App。
+  const handleProcessTerminated = () => {
+    isLoadingRef.current = false;
+    loadedUrlRef.current = '';
+    currentTargetRef.current = '';
+    settleLoadWaiters({
+      ok: false,
+      reason: 'process_terminated',
+      message: '页面进程已重置，正在自动恢复',
+    });
+    const pending = Array.from(pendingCallsRef.current.values());
+    pendingCallsRef.current.clear();
+    for (const call of pending) {
+      clearTimeout(call.timer);
+      call.resolve({
+        ok: false,
+        reason: 'process_terminated',
+        message: '页面进程已重置，请重试',
+      });
+    }
+    setWebViewInstanceKey((k) => k + 1);
+    void ensureCookieHeaderInWebView(
+      'nodeseek.com',
+      getCachedNodeSeekCookieHeader() || webSessionCookieRef.current,
+    );
   };
 
   const handleMessage = (event: WebViewMessageEvent) => {
@@ -416,6 +521,7 @@ export function NodeSeekWebActionHost() {
   return (
     <View pointerEvents="none" accessible={false} style={styles.offscreenHost}>
       <WebView
+        key={`ns-action-wv-${webViewInstanceKey}`}
         ref={(instance) => {
           webViewRef.current = instance as unknown as WebViewHandle | null;
         }}
@@ -431,6 +537,8 @@ export function NodeSeekWebActionHost() {
         onNavigationStateChange={handleNavigationStateChange}
         onLoadEnd={handleLoadEnd}
         onError={handleError}
+        onContentProcessDidTerminate={handleProcessTerminated}
+        onRenderProcessGone={handleProcessTerminated}
         onMessage={handleMessage}
         style={styles.webview}
       />

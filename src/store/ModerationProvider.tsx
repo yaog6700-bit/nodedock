@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useAuth } from '@/store/AuthProvider';
 import {
@@ -82,6 +90,11 @@ const ModerationContext = createContext<ModerationContextValue>({
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<ModerationState>(EMPTY_MODERATION_STATE);
+  const stateRef = useRef<ModerationState>(EMPTY_MODERATION_STATE);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mutatedBeforeLoadRef = useRef(false);
+  const clearedBeforeLoadRef = useRef(false);
+  const eulaMutatedRef = useRef(false);
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const { accountKey } = useAuth();
@@ -155,6 +168,18 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     [compiledTitleFilter],
   );
 
+  const enqueueModerationPersist = useCallback((serialized: string) => {
+    const writeTask = persistQueueRef.current.then(
+      () => setPrefItem(STORAGE_KEYS.MODERATION, serialized),
+      () => setPrefItem(STORAGE_KEYS.MODERATION, serialized),
+    );
+    persistQueueRef.current = writeTask.then(
+      () => undefined,
+      () => undefined,
+    );
+    return writeTask;
+  }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -164,16 +189,45 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
           getPrefItem(STORAGE_KEYS.EULA_ACCEPTED),
         ]);
         if (!active) return;
-        if (rawMod) {
-          const parsed = sanitizeModerationState(JSON.parse(rawMod));
+        const parsed = rawMod
+          ? sanitizeModerationState(JSON.parse(rawMod))
+          : EMPTY_MODERATION_STATE;
+        if (clearedBeforeLoadRef.current) {
+          // 启动加载前用户已手动清空，不回填旧记录
+        } else if (mutatedBeforeLoadRef.current) {
+          const cur = stateRef.current;
+          const seenUsers = new Set(cur.blockedUsers.map((u) => u.username.toLowerCase()));
+          const seenTopics = new Set(cur.hiddenTopics.map((t) => t.id));
+          const seenReplies = new Set(cur.hiddenReplyIds);
+          const merged: ModerationState = {
+            blockedUsers: [
+              ...cur.blockedUsers,
+              ...parsed.blockedUsers.filter((u) => !seenUsers.has(u.username.toLowerCase())),
+            ],
+            hiddenTopics: [
+              ...cur.hiddenTopics,
+              ...parsed.hiddenTopics.filter((t) => !seenTopics.has(t.id)),
+            ],
+            hiddenReplyIds: [
+              ...cur.hiddenReplyIds,
+              ...parsed.hiddenReplyIds.filter((id) => !seenReplies.has(id)),
+            ],
+          };
+          stateRef.current = merged;
+          syncModerationSnapshot(merged);
+          setState(merged);
+          void enqueueModerationPersist(JSON.stringify(merged));
+        } else {
+          stateRef.current = parsed;
           syncModerationSnapshot(parsed);
           setState(parsed);
-        } else {
-          syncModerationSnapshot(EMPTY_MODERATION_STATE);
         }
-        setEulaAccepted(rawEula === 'true');
+        if (!eulaMutatedRef.current) {
+          setEulaAccepted(rawEula === 'true');
+        }
       } catch {
-        if (active) {
+        if (active && !mutatedBeforeLoadRef.current) {
+          stateRef.current = EMPTY_MODERATION_STATE;
           syncModerationSnapshot(EMPTY_MODERATION_STATE);
           setState(EMPTY_MODERATION_STATE);
         }
@@ -186,13 +240,24 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     return () => {
       active = false;
     };
-  }, []);
+  }, [enqueueModerationPersist]);
 
-  const persistState = useCallback(async (next: ModerationState) => {
-    syncModerationSnapshot(next);
-    setState(next);
-    await setPrefItem(STORAGE_KEYS.MODERATION, JSON.stringify(next));
-  }, []);
+  const applyModerationUpdate = useCallback(
+    async (updater: (prev: ModerationState) => ModerationState, isClear = false) => {
+      const prev = stateRef.current;
+      const next = updater(prev);
+      if (next === prev && !isClear) return;
+      mutatedBeforeLoadRef.current = true;
+      if (isClear) {
+        clearedBeforeLoadRef.current = true;
+      }
+      stateRef.current = next;
+      syncModerationSnapshot(next);
+      setState(next);
+      await enqueueModerationPersist(JSON.stringify(next));
+    },
+    [enqueueModerationPersist],
+  );
 
   const blockedUserSet = useMemo(
     () => new Set(state.blockedUsers.map((u) => u.username.toLowerCase())),
@@ -229,72 +294,83 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       const trimmed = username.trim();
       if (!trimmed) return;
       const lower = trimmed.toLowerCase();
-      if (state.blockedUsers.some((u) => u.username.toLowerCase() === lower)) return;
-      await persistState({
-        ...state,
-        blockedUsers: [{ username: trimmed, blockedAt: Date.now() }, ...state.blockedUsers],
+      await applyModerationUpdate((prev) => {
+        if (prev.blockedUsers.some((u) => u.username.toLowerCase() === lower)) return prev;
+        return {
+          ...prev,
+          blockedUsers: [{ username: trimmed, blockedAt: Date.now() }, ...prev.blockedUsers],
+        };
       });
     },
-    [state, persistState],
+    [applyModerationUpdate],
   );
 
   const unblockUser = useCallback(
     async (username: string) => {
       const lower = username.trim().toLowerCase();
-      await persistState({
-        ...state,
-        blockedUsers: state.blockedUsers.filter((u) => u.username.toLowerCase() !== lower),
+      await applyModerationUpdate((prev) => {
+        const nextUsers = prev.blockedUsers.filter((u) => u.username.toLowerCase() !== lower);
+        if (nextUsers.length === prev.blockedUsers.length) return prev;
+        return { ...prev, blockedUsers: nextUsers };
       });
     },
-    [state, persistState],
+    [applyModerationUpdate],
   );
 
   const hideTopic = useCallback(
     async (topicId: number, title?: string) => {
       if (topicId <= 0) return;
-      if (state.hiddenTopics.some((t) => t.id === topicId)) return;
-      await persistState({
-        ...state,
-        hiddenTopics: [{ id: topicId, title, hiddenAt: Date.now() }, ...state.hiddenTopics],
+      await applyModerationUpdate((prev) => {
+        if (prev.hiddenTopics.some((t) => t.id === topicId)) return prev;
+        return {
+          ...prev,
+          hiddenTopics: [{ id: topicId, title, hiddenAt: Date.now() }, ...prev.hiddenTopics],
+        };
       });
     },
-    [state, persistState],
+    [applyModerationUpdate],
   );
 
   const unhideTopic = useCallback(
     async (topicId: number) => {
-      await persistState({
-        ...state,
-        hiddenTopics: state.hiddenTopics.filter((t) => t.id !== topicId),
+      await applyModerationUpdate((prev) => {
+        const nextTopics = prev.hiddenTopics.filter((t) => t.id !== topicId);
+        if (nextTopics.length === prev.hiddenTopics.length) return prev;
+        return { ...prev, hiddenTopics: nextTopics };
       });
     },
-    [state, persistState],
+    [applyModerationUpdate],
   );
 
   const hideReply = useCallback(
     async (replyId: number) => {
-      if (replyId <= 0 || state.hiddenReplyIds.includes(replyId)) return;
-      await persistState({
-        ...state,
-        hiddenReplyIds: [replyId, ...state.hiddenReplyIds],
+      if (replyId <= 0) return;
+      await applyModerationUpdate((prev) => {
+        if (prev.hiddenReplyIds.includes(replyId)) return prev;
+        return {
+          ...prev,
+          hiddenReplyIds: [replyId, ...prev.hiddenReplyIds],
+        };
       });
     },
-    [state, persistState],
+    [applyModerationUpdate],
   );
 
   const acceptEula = useCallback(async () => {
+    eulaMutatedRef.current = true;
     setEulaAccepted(true);
     await setPrefItem(STORAGE_KEYS.EULA_ACCEPTED, 'true');
   }, []);
 
   const resetEula = useCallback(async () => {
+    eulaMutatedRef.current = true;
     setEulaAccepted(false);
     await deletePrefItem(STORAGE_KEYS.EULA_ACCEPTED);
   }, []);
 
   const clearAllModeration = useCallback(async () => {
-    await persistState(EMPTY_MODERATION_STATE);
-  }, [persistState]);
+    await applyModerationUpdate(() => EMPTY_MODERATION_STATE, true);
+  }, [applyModerationUpdate]);
 
   const value = useMemo<ModerationContextValue>(
     () => ({

@@ -12,6 +12,8 @@ import type {
   TopicDetail,
   TopicSummary,
 } from '@/api/types';
+import { recordClientBadgeUser } from '@/store/clientBadgeStore';
+import { hasClientBadgeStamp, stripClientBadgeStamp } from '@/utils/clientBadgeStamp';
 import { normalizeAvatarUrl } from '@/utils/format';
 
 const HTML_ENTITY_MAP: Record<string, string> = {
@@ -27,6 +29,13 @@ const HTML_ENTITY_MAP: Record<string, string> = {
   '&middot;': '·',
 };
 
+function decodeCodePointEntity(rawMatch: string, cp: number): string {
+  if (!Number.isSafeInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return rawMatch;
+  }
+  return String.fromCodePoint(cp);
+}
+
 export function decodeHtmlEntities(input: string): string {
   if (!input) return '';
   return input
@@ -34,8 +43,10 @@ export function decodeHtmlEntities(input: string): string {
       /&(?:amp|lt|gt|quot|#39|apos|nbsp|rsaquo|raquo|middot);/g,
       (m) => HTML_ENTITY_MAP[m] ?? m,
     )
-    .replace(/&#(\d+);/g, (_, num: string) => String.fromCodePoint(Number(num)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
+    .replace(/&#(\d+);/g, (m, num: string) => decodeCodePointEntity(m, Number(num)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex: string) =>
+      decodeCodePointEntity(m, parseInt(hex, 16)),
+    );
 }
 
 export function stripHtml(html?: string | null): string {
@@ -211,9 +222,7 @@ export function parseNodeSeekTempScript(html: string): NodeSeekTempScriptRoot | 
 
   let root: NodeSeekTempScriptRoot | null = null;
 
-  const tempMatch = html.match(
-    /<script[^>]*\bid=["']temp-script["'][^>]*>([\s\S]*?)<\/script>/i,
-  );
+  const tempMatch = html.match(/<script[^>]*\bid=["']temp-script["'][^>]*>([\s\S]*?)<\/script>/i);
   if (tempMatch?.[1]) {
     const rawText = tempMatch[1].trim();
     const jsonText = rawText.startsWith('{') ? rawText : decodeBase64Utf8Permissive(rawText);
@@ -276,14 +285,10 @@ export function parseIsoOrDateToUnixSeconds(
   const trimmed = dateStr.trim();
   if (!trimmed) return fallbackSeconds ?? Math.floor(Date.now() / 1000);
 
-  const directMs = Date.parse(trimmed);
-  if (!Number.isNaN(directMs) && directMs > 0) {
-    return Math.floor(directMs / 1000);
-  }
-
-  // Handle "2026-04-27 13:46:32" (NodeSeek China Standard Time UTC+8)
+  // 优先匹配无时区后缀的 "2026-04-27 13:46:32" / "2026/04/27 13:46"（NodeSeek 固定使用东八区 UTC+8），
+  // 必须放在 Date.parse 之前，否则 JS 引擎会按设备当前本地时区直接解析导致跨时区时间偏移。
   const localMatch = trimmed.match(
-    /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/,
+    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/,
   );
   if (localMatch) {
     const iso = `${localMatch[1]}-${localMatch[2].padStart(2, '0')}-${localMatch[3].padStart(2, '0')}T${localMatch[4].padStart(2, '0')}:${localMatch[5]}:${localMatch[6] ?? '00'}+08:00`;
@@ -291,6 +296,11 @@ export function parseIsoOrDateToUnixSeconds(
     if (!Number.isNaN(ms) && ms > 0) {
       return Math.floor(ms / 1000);
     }
+  }
+
+  const directMs = Date.parse(trimmed);
+  if (!Number.isNaN(directMs) && directMs > 0) {
+    return Math.floor(directMs / 1000);
   }
 
   // Handle relative strings like "24s ago", "5min ago", "2h ago", "3d ago"
@@ -325,13 +335,16 @@ export function cleanNodeSeekContentHtml(rawHtml?: string | null): string {
       '<p><strong>$1</strong></p>',
     )
     // Unwrap NodeSeek external redirect links /jump?to=...
-    .replace(/href=(["'])(?:https?:\/\/www\.nodeseek\.com)?\/jump\?to=([^"'&]+)[^"']*\1/gi, (_m, q: string, encoded: string) => {
-      try {
-        return `href=${q}${decodeURIComponent(encoded)}${q}`;
-      } catch {
-        return _m;
-      }
-    })
+    .replace(
+      /href=(["'])(?:https?:\/\/www\.nodeseek\.com)?\/jump\?to=([^"'&]+)[^"']*\1/gi,
+      (_m, q: string, encoded: string) => {
+        try {
+          return `href=${q}${decodeURIComponent(encoded)}${q}`;
+        } catch {
+          return _m;
+        }
+      },
+    )
     // Normalize relative src="/..." and href="/..."
     .replace(/\b(src|href)=(["'])(\/(?!\/)[^"']*)\2/gi, `$1=$2${DEFAULT_API_HOST}$3$2`);
 
@@ -425,10 +438,7 @@ export function replaceNodeSeekStickerTokens(
   );
 }
 
-export function cleanNodeSeekMarkdown(
-  rawMd?: string | null,
-  renderedHtml?: string | null,
-): string {
+export function cleanNodeSeekMarkdown(rawMd?: string | null, renderedHtml?: string | null): string {
   if (!rawMd) return '';
   // 保护 ```ansi / ~~~ansi 终端代码块内的原始 ESC(\u001b) 与退格(\u0008)控制序列，供原生离线 xterm 渲染彩色终端报告图
   const ansiBlocks: string[] = [];
@@ -614,7 +624,8 @@ export function parseWebUserFromHtml(html: string): ParsedNodeSeekUser | null {
   const uidMatch = cardHtml.match(/href=["']\/space\/(\d+)["']/i);
   const avatarMatch = cardHtml.match(/<img[^>]*\bsrc=["']([^"']*\/avatar\/[^"']+)["']/i);
 
-  const username = stripHtml(usernameMatch?.[1]) || avatarMatch?.[1]?.match(/alt=["']([^"']+)["']/i)?.[1];
+  const username =
+    stripHtml(usernameMatch?.[1]) || avatarMatch?.[1]?.match(/alt=["']([^"']+)["']/i)?.[1];
   if (!username) {
     return null;
   }
@@ -1017,6 +1028,17 @@ function normalizeRoleBadgeToken(raw: string): string | null {
       return '频道';
     case 'bot':
       return 'BOT';
+    case 'active':
+      return '活跃';
+    case 'arrange':
+      return '公关策划';
+    case 'contributor':
+      return '贡献者';
+    case 'reviewer':
+    case 'audit':
+      return '审核';
+    case 'vip':
+      return 'VIP';
     default:
       return cleaned;
   }
@@ -1041,25 +1063,10 @@ export function extractAuthorBadgesFromHtml(
     pushBadge('管理');
   }
 
-  if (Array.isArray(rawRoles)) {
-    for (const entry of rawRoles) {
-      if (typeof entry === 'string') {
-        pushBadge(normalizeRoleBadgeToken(entry));
-      } else if (entry && typeof entry === 'object') {
-        const obj = entry as { title?: unknown; name?: unknown };
-        const text =
-          typeof obj.title === 'string'
-            ? obj.title
-            : typeof obj.name === 'string'
-              ? obj.name
-              : '';
-        pushBadge(normalizeRoleBadgeToken(text));
-      }
-    }
-  }
-
+  let extractedFromHtml = false;
   if (htmlSnippet) {
-    // 优先截取头部作者信息栏（排除正文 <article class="post-content"> 避免误匹配正文标签）
+    // 优先使用 SSR HTML 头部作者栏已本地化渲染好的徽章（如 active -> 活跃, arrange -> 公关策划），
+    // 避免与 #temp-script 里的英文内部 role key 重复叠加导致双倍徽章。
     const articleIdx = htmlSnippet.search(/<article\b[^>]*\bpost-content\b/i);
     const headerScope = articleIdx > 0 ? htmlSnippet.slice(0, articleIdx) : htmlSnippet;
     AUTHOR_BADGE_TAG_REGEX.lastIndex = 0;
@@ -1067,7 +1074,36 @@ export function extractAuthorBadgesFromHtml(
     while ((match = AUTHOR_BADGE_TAG_REGEX.exec(headerScope)) !== null) {
       const attrs = match[1] ?? '';
       if (IGNORED_BADGE_CLASSES_REGEX.test(attrs)) continue;
-      pushBadge(normalizeRoleBadgeToken(match[2] ?? ''));
+      const normalized = normalizeRoleBadgeToken(match[2] ?? '');
+      if (normalized) {
+        extractedFromHtml = true;
+        pushBadge(normalized);
+      }
+    }
+  }
+
+  if (Array.isArray(rawRoles)) {
+    for (const entry of rawRoles) {
+      let rawText = '';
+      if (typeof entry === 'string') {
+        rawText = entry;
+      } else if (entry && typeof entry === 'object') {
+        const obj = entry as { title?: unknown; name?: unknown };
+        rawText =
+          typeof obj.title === 'string' ? obj.title : typeof obj.name === 'string' ? obj.name : '';
+      }
+      const trimmedRaw = rawText.trim();
+      const normalized = normalizeRoleBadgeToken(trimmedRaw);
+      if (!normalized) continue;
+      // 若 HTML 已经渲染了官方中文徽章，则跳过仍未映射的纯小写英文内部数据库键（如新上线的英文 role slug），防止中英文双份叠加
+      if (
+        extractedFromHtml &&
+        normalized === trimmedRaw &&
+        /^[a-z][a-z0-9_-]{2,}$/.test(trimmedRaw)
+      ) {
+        continue;
+      }
+      pushBadge(normalized);
     }
   }
 
@@ -1173,15 +1209,31 @@ export function parseNodeSeekPostPageHtml(
 
     const renderedOpHtml =
       (mainCommentId ? byCommentId.get(mainCommentId) : undefined) ?? byFloor.get(0);
-    const cleanedOpMd = cleanNodeSeekMarkdown(opComment?.markdown, renderedOpHtml);
+    const opViaNodeDock =
+      hasClientBadgeStamp(opComment?.markdown) || hasClientBadgeStamp(renderedOpHtml);
+    if (opViaNodeDock) {
+      recordClientBadgeUser(opName);
+    }
+    const pureRenderedOpHtml = opViaNodeDock
+      ? stripClientBadgeStamp(renderedOpHtml)
+      : renderedOpHtml;
+    const pureRawOpMd =
+      typeof opComment?.markdown === 'string'
+        ? stripClientBadgeStamp(opComment.markdown)
+        : undefined;
+    const cleanedOpMd = cleanNodeSeekMarkdown(pureRawOpMd, pureRenderedOpHtml);
 
     const thankedReplySet = new Set<number>();
     const upvotedReplySet = new Set<number>();
     const chickenLeggedReplySet = new Set<number>();
     const replyThanksMap: Record<number, number> = {};
 
+    const perPage =
+      typeof tempRoot?.commmentPerPage === 'number' && tempRoot.commmentPerPage > 0
+        ? tempRoot.commmentPerPage
+        : 10;
     const commentMeta = replyComments.map((c, idx) => ({
-      commentId: Number(c.commentId || idx + 1 + (currentPage - 1) * 10),
+      commentId: Number(c.commentId || idx + 1 + (currentPage - 1) * perPage),
       floor: typeof c.floorIndex === 'number' ? c.floorIndex : idx + 1,
       isPinned: Boolean(c.pined),
     }));
@@ -1203,8 +1255,18 @@ export function parseNodeSeekPostPageHtml(
       const isPinnedCopy = currentPage === 1 && (hasDuplicateLater || hasSmallerFloorAfter);
 
       const uid = c.poster?.uid;
+      const replyUsername = c.poster?.name || (uid ? `uid_${uid}` : 'NodeSeek');
       const renderedHtml = byCommentId.get(commentId) ?? byFloor.get(floor);
-      const cleanedMd = cleanNodeSeekMarkdown(c.markdown, renderedHtml);
+      const replyViaNodeDock = hasClientBadgeStamp(c.markdown) || hasClientBadgeStamp(renderedHtml);
+      if (replyViaNodeDock) {
+        recordClientBadgeUser(replyUsername);
+      }
+      const pureRenderedHtml = replyViaNodeDock
+        ? stripClientBadgeStamp(renderedHtml)
+        : renderedHtml;
+      const pureRawReplyMd =
+        typeof c.markdown === 'string' ? stripClientBadgeStamp(c.markdown) : undefined;
+      const cleanedMd = cleanNodeSeekMarkdown(pureRawReplyMd, pureRenderedHtml);
 
       const chickenLegs = Number(c.likeCount ?? 0);
       const upvotes = Number(c.upvoteCount ?? 0);
@@ -1236,12 +1298,11 @@ export function parseNodeSeekPostPageHtml(
       return {
         id: commentId,
         floor,
-        content: cleanedMd || stripHtml(renderedHtml),
-        rawMarkdown: typeof c.markdown === 'string' ? c.markdown : undefined,
-        contentRendered: renderedHtml || undefined,
-        created: parseIsoOrDateToUnixSeconds(
-          c.time?.createdDate ?? c.time?.createdDateFormated,
-        ),
+        content: cleanedMd || stripHtml(pureRenderedHtml),
+        rawMarkdown: pureRawReplyMd,
+        contentRendered: pureRenderedHtml || undefined,
+        viaNodeDock: replyViaNodeDock || undefined,
+        created: parseIsoOrDateToUnixSeconds(c.time?.createdDate ?? c.time?.createdDateFormated),
         createdText: c.time?.createdDateRel,
         editedText: c.time?.editedDateRel || (c.time?.editedDate ? '已编辑' : undefined),
         isMe: Boolean(c.poster?.isMe),
@@ -1259,29 +1320,35 @@ export function parseNodeSeekPostPageHtml(
         badges: mergedBadges,
         member: {
           id: uid,
-          username: c.poster?.name || (uid ? `uid_${uid}` : 'NodeSeek'),
-          avatar: normalizeAvatarUrl(
-            c.poster?.avatar ?? (uid ? `/avatar/${uid}.png` : undefined),
-          ),
+          username: replyUsername,
+          avatar: normalizeAvatarUrl(c.poster?.avatar ?? (uid ? `/avatar/${uid}.png` : undefined)),
           badges: mergedBadges,
         },
       };
     });
 
+    const maxRegularFloor = replies.reduce(
+      (max, r) => (!r.isPinnedCopy && (r.floor ?? 0) > max ? (r.floor ?? 0) : max),
+      0,
+    );
+    const regularCount = replies.filter((r) => !r.isPinnedCopy).length;
     const estimatedTotalReplies =
       totalPages > 1
-        ? Math.max(replies.length, (totalPages - 1) * (tempRoot?.commmentPerPage ?? 10))
-        : replies.length;
+        ? currentPage === totalPages
+          ? Math.max(maxRegularFloor, (totalPages - 1) * perPage + regularCount)
+          : Math.max(maxRegularFloor, (totalPages - 1) * perPage + 1)
+        : Math.max(maxRegularFloor, regularCount);
 
     const detail: TopicDetail = {
       id: resolvedId,
       title: postData.title || '无标题',
-      content: cleanedOpMd || stripHtml(renderedOpHtml) || restrictedMessage || '',
-      rawMarkdown: typeof opComment?.markdown === 'string' ? opComment.markdown : undefined,
+      content: cleanedOpMd || stripHtml(pureRenderedOpHtml) || restrictedMessage || '',
+      rawMarkdown: pureRawOpMd,
       isMe: Boolean(opComment?.poster?.isMe),
       editedText:
         opComment?.time?.editedDateRel || (opComment?.time?.editedDate ? '已编辑' : undefined),
-      contentRendered: renderedOpHtml || undefined,
+      contentRendered: pureRenderedOpHtml || undefined,
+      viaNodeDock: opViaNodeDock || undefined,
       url: `${DEFAULT_API_HOST}/post-${resolvedId}-1`,
       replies: estimatedTotalReplies,
       views: postData.views !== undefined ? Number(postData.views) : undefined,
@@ -1344,10 +1411,10 @@ export function parseNodeSeekPostPageHtml(
 
   // 2. Fallback pure DOM parsing (for restricted pages or HTML without temp-script)
   const titleMatch =
+    html.match(/<a[^>]*\bclass=["'][^"']*\bpost-title-link\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i) ??
     html.match(
-      /<a[^>]*\bclass=["'][^"']*\bpost-title-link\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i,
+      /<div[^>]*\bclass=["'][^"']*\bpost-title\b[^"']*["'][^>]*>[\s\S]*?<h1>([\s\S]*?)<\/h1>/i,
     ) ??
-    html.match(/<div[^>]*\bclass=["'][^"']*\bpost-title\b[^"']*["'][^>]*>[\s\S]*?<h1>([\s\S]*?)<\/h1>/i) ??
     html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i) ??
     html.match(/<title>([\s\S]*?)<\/title>/i);
 
@@ -1452,9 +1519,7 @@ export function parseNodeSeekPostPageHtml(
       member: {
         id: uid,
         username: stripHtml(authorMatch?.[1]) || (uid ? `uid_${uid}` : 'NodeSeek'),
-        avatar: normalizeAvatarUrl(
-          avatarMatch?.[1] ?? (uid ? `/avatar/${uid}.png` : undefined),
-        ),
+        avatar: normalizeAvatarUrl(avatarMatch?.[1] ?? (uid ? `/avatar/${uid}.png` : undefined)),
         badges: replyBadges,
       },
     };
@@ -1468,10 +1533,9 @@ export function parseNodeSeekPostPageHtml(
   const detail: TopicDetail = {
     id: topicId,
     title,
-    content:
-      stripHtml(renderedOp) ||
-      (restrictedMessage ? `🔒 ${restrictedMessage}` : ''),
-    contentRendered: renderedOp || (restrictedMessage ? `<p>🔒 ${restrictedMessage}</p>` : undefined),
+    content: stripHtml(renderedOp) || (restrictedMessage ? `🔒 ${restrictedMessage}` : ''),
+    contentRendered:
+      renderedOp || (restrictedMessage ? `<p>🔒 ${restrictedMessage}</p>` : undefined),
     url: `${DEFAULT_API_HOST}/post-${topicId}-1`,
     replies: replies.length,
     created: parseIsoOrDateToUnixSeconds(opTimeMatch?.[1]),
@@ -1484,9 +1548,7 @@ export function parseNodeSeekPostPageHtml(
         opAvatarMatch?.[1] ?? (opUid ? `/avatar/${opUid}.png` : undefined),
       ),
     },
-    node: opCat
-      ? { name: opCat.name, title: opCat.title }
-      : { name: 'daily', title: '日常' },
+    node: opCat ? { name: opCat.name, title: opCat.title } : { name: 'daily', title: '日常' },
   };
 
   return {
@@ -1629,7 +1691,8 @@ export function parseNodeSeekMemberFromSpaceHtml(
       username: name,
       avatar: normalizeAvatarUrl(`/avatar/${uid}.png`),
       bio: typeof candidateObj.bio === 'string' ? candidateObj.bio : undefined,
-      tagline: rank !== undefined ? `Lv.${rank}${coin !== undefined ? ` · 鸡腿 ${coin}` : ''}` : undefined,
+      tagline:
+        rank !== undefined ? `Lv.${rank}${coin !== undefined ? ` · 鸡腿 ${coin}` : ''}` : undefined,
       created:
         typeof candidateObj.created_at === 'string'
           ? parseIsoOrDateToUnixSeconds(candidateObj.created_at)
@@ -1657,8 +1720,7 @@ export function parseNodeSeekMemberFromSpaceHtml(
     .replace(/的个人空间|的主页/g, '')
     .trim();
 
-  const resolvedName =
-    rawTitle && rawTitle !== 'NodeSeek' ? rawTitle : usernameOrUid;
+  const resolvedName = rawTitle && rawTitle !== 'NodeSeek' ? rawTitle : usernameOrUid;
 
   if (!uid && resolvedName === usernameOrUid && !html.includes('nsk-body')) {
     return null;

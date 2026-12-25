@@ -18,7 +18,10 @@ function formatNowTime(): string {
 
 function sanitizeLogText(input: string): string {
   return input
-    .replace(/(cookie|csrf[-_]?token|x-api-key|authorization|bearer|session)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+    .replace(
+      /(cookie|csrf[-_]?token|x-api-key|authorization|bearer|session)\s*[:=]\s*[^\s,;]+/gi,
+      '$1=[REDACTED]',
+    )
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[TOKEN_REDACTED]')
     .replace(/\s+/g, ' ')
     .trim()

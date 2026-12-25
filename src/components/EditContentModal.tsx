@@ -4,8 +4,8 @@ import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   ActionSheetIOS,
+  ActivityIndicator,
   Alert,
   Keyboard,
   LayoutAnimation,
@@ -20,10 +20,26 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ENABLE_IMAGE_UPLOAD } from '@/api';
+import { Base64EncodeModal } from '@/components/Base64EncodeModal';
+import { LinkInsertModal } from '@/components/LinkInsertModal';
+import { MarkdownToolbar } from '@/components/MarkdownToolbar';
+import type { MarkdownFormatAction } from '@/components/MarkdownToolbar.types';
 import { NodeSeekStickerPanel } from '@/components/NodeSeekStickerPanel';
 import { useNodeImageUpload } from '@/hooks/useNodeImageUpload';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import {
+  applyInlineWrap,
+  applySmartNewline,
+  insertAtSelection,
+  insertCodeBlock,
+  insertHorizontalRule,
+  insertLink,
+  toggleHeading,
+  toggleLinePrefix,
+  toggleOrderedList,
+  type EditorMutation,
+} from '@/utils/markdownEditorActions';
 import {
   insertNodeSeekStickerToken,
   type NodeSeekStickerItem,
@@ -45,37 +61,189 @@ interface EditContentModalProps {
   onSubmit: (payload: { title?: string; content: string }) => void;
 }
 
-export function EditContentModal({
-  target,
-  submitting,
-  onClose,
-  onSubmit,
-}: EditContentModalProps) {
+const MAX_HISTORY_STEPS = 60;
+
+export function EditContentModal({ target, submitting, onClose, onSubmit }: EditContentModalProps) {
   const { colors, typography } = useAppTheme();
   const insets = useSafeAreaInsets();
   const bodyInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
+  const draftContentRef = useRef('');
   const [stickerPanelOpen, setStickerPanelOpen] = useState(false);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkInitialLabel, setLinkInitialLabel] = useState('');
+  const [base64ModalOpen, setBase64ModalOpen] = useState(false);
   const bodySelectionRef = useRef<TextSelectionRange | null>(null);
+
+  const historyStackRef = useRef<string[]>(['']);
+  const historyIndexRef = useRef(0);
+  const [historyFlags, setHistoryFlags] = useState({ canUndo: false, canRedo: false });
+
+  const pushHistory = useCallback((nextText: string) => {
+    const stack = historyStackRef.current;
+    const idx = historyIndexRef.current;
+    if (stack[idx] === nextText) return;
+    const sliced = stack.slice(0, idx + 1);
+    sliced.push(nextText);
+    if (sliced.length > MAX_HISTORY_STEPS) {
+      sliced.shift();
+    }
+    historyStackRef.current = sliced;
+    const newIdx = sliced.length - 1;
+    historyIndexRef.current = newIdx;
+    setHistoryFlags({
+      canUndo: newIdx > 0,
+      canRedo: false,
+    });
+  }, []);
+
+  const commitContent = useCallback(
+    (nextText: string, nextSelection?: TextSelectionRange) => {
+      draftContentRef.current = nextText;
+      setDraftContent(nextText);
+      pushHistory(nextText);
+      if (nextSelection) {
+        bodySelectionRef.current = nextSelection;
+        requestAnimationFrame(() => {
+          bodyInputRef.current?.setNativeProps({ selection: nextSelection });
+        });
+      }
+    },
+    [pushHistory],
+  );
 
   useEffect(() => {
     if (target) {
+      const initBody = target.initialContent ?? '';
       setDraftTitle(target.initialTitle ?? '');
-      setDraftContent(target.initialContent ?? '');
+      setDraftContent(initBody);
+      draftContentRef.current = initBody;
+      historyStackRef.current = [initBody];
+      historyIndexRef.current = 0;
+      setHistoryFlags({ canUndo: false, canRedo: false });
       setStickerPanelOpen(false);
+      setLinkModalOpen(false);
+      setBase64ModalOpen(false);
       bodySelectionRef.current = null;
     }
   }, [target]);
 
-  const handleSelectSticker = useCallback((item: NodeSeekStickerItem) => {
-    setDraftContent((prev) => {
-      const next = insertNodeSeekStickerToken(prev, item.token, bodySelectionRef.current);
-      bodySelectionRef.current = { start: next.caretOffset, end: next.caretOffset };
-      return next.text;
+  const handleBodyChangeText = useCallback(
+    (nextText: string) => {
+      const smart = applySmartNewline(draftContentRef.current, nextText);
+      if (smart) {
+        commitContent(smart.text, smart.selection);
+        return;
+      }
+      draftContentRef.current = nextText;
+      setDraftContent(nextText);
+      pushHistory(nextText);
+    },
+    [commitContent, pushHistory],
+  );
+
+  const handleUndo = useCallback(() => {
+    const idx = historyIndexRef.current;
+    if (idx <= 0) return;
+    const nextIdx = idx - 1;
+    const prevText = historyStackRef.current[nextIdx] ?? '';
+    historyIndexRef.current = nextIdx;
+    draftContentRef.current = prevText;
+    setDraftContent(prevText);
+    setHistoryFlags({
+      canUndo: nextIdx > 0,
+      canRedo: nextIdx < historyStackRef.current.length - 1,
     });
   }, []);
+
+  const handleRedo = useCallback(() => {
+    const idx = historyIndexRef.current;
+    const stack = historyStackRef.current;
+    if (idx >= stack.length - 1) return;
+    const nextIdx = idx + 1;
+    const nextText = stack[nextIdx] ?? '';
+    historyIndexRef.current = nextIdx;
+    draftContentRef.current = nextText;
+    setDraftContent(nextText);
+    setHistoryFlags({
+      canUndo: nextIdx > 0,
+      canRedo: nextIdx < stack.length - 1,
+    });
+  }, []);
+
+  const handleMarkdownAction = useCallback(
+    (action: MarkdownFormatAction) => {
+      const current = draftContentRef.current;
+      const sel = bodySelectionRef.current;
+
+      if (action === 'link') {
+        const selectedLabel =
+          sel && sel.end > sel.start ? current.slice(sel.start, sel.end).trim() : '';
+        setLinkInitialLabel(selectedLabel);
+        setLinkModalOpen(true);
+        return;
+      }
+
+      let mutation: EditorMutation;
+      switch (action) {
+        case 'heading-1':
+          mutation = toggleHeading(current, sel, 1);
+          break;
+        case 'heading-2':
+          mutation = toggleHeading(current, sel, 2);
+          break;
+        case 'heading-3':
+          mutation = toggleHeading(current, sel, 3);
+          break;
+        case 'bold':
+          mutation = applyInlineWrap(current, sel, '**', '**', '粗体文字');
+          break;
+        case 'italic':
+          mutation = applyInlineWrap(current, sel, '*', '*', '斜体文字');
+          break;
+        case 'strikethrough':
+          mutation = applyInlineWrap(current, sel, '~~', '~~', '删除线文字');
+          break;
+        case 'code':
+          mutation = applyInlineWrap(current, sel, '`', '`', 'code');
+          break;
+        case 'codeblock':
+          mutation = insertCodeBlock(current, sel);
+          break;
+        case 'quote':
+          mutation = toggleLinePrefix(current, sel, '> ');
+          break;
+        case 'divider':
+          mutation = insertHorizontalRule(current, sel);
+          break;
+        case 'unordered-list':
+          mutation = toggleLinePrefix(current, sel, '- ');
+          break;
+        case 'ordered-list':
+          mutation = toggleOrderedList(current, sel);
+          break;
+        default:
+          return;
+      }
+
+      commitContent(mutation.text, mutation.selection);
+    },
+    [commitContent],
+  );
+
+  const handleSelectSticker = useCallback(
+    (item: NodeSeekStickerItem) => {
+      const next = insertNodeSeekStickerToken(
+        draftContentRef.current,
+        item.token,
+        bodySelectionRef.current,
+      );
+      commitContent(next.text, { start: next.caretOffset, end: next.caretOffset });
+    },
+    [commitContent],
+  );
 
   const handleToggleStickerPanel = useCallback(() => {
     void Haptics.selectionAsync();
@@ -88,13 +256,19 @@ export function EditContentModal({
     }
   }, [stickerPanelOpen]);
 
-  const handleImageUploaded = useCallback((markdownSnippet: string) => {
-    setDraftContent((prev) => {
-      if (!prev) return markdownSnippet;
-      return prev.endsWith('\n') ? `${prev}${markdownSnippet}` : `${prev}\n${markdownSnippet}`;
-    });
-    setTimeout(() => bodyInputRef.current?.focus(), 60);
-  }, []);
+  const handleImageUploaded = useCallback(
+    (markdownSnippet: string) => {
+      const prev = draftContentRef.current;
+      const next = !prev
+        ? markdownSnippet
+        : prev.endsWith('\n')
+          ? `${prev}${markdownSnippet}`
+          : `${prev}\n${markdownSnippet}`;
+      commitContent(next, { start: next.length, end: next.length });
+      setTimeout(() => bodyInputRef.current?.focus(), 60);
+    },
+    [commitContent],
+  );
 
   const { isUploading, pickAndUpload } = useNodeImageUpload({
     onUploaded: handleImageUploaded,
@@ -102,8 +276,6 @@ export function EditContentModal({
 
   const visible = Boolean(target);
 
-  // pageSheet 弹窗顶部有下沉偏移，KeyboardAvoidingView 会少算这段高度，导致底部工具栏被输入法遮住。
-  // 弹窗底部与屏幕底部对齐，直接以键盘高度作为底部留白即可精确贴合。
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   useEffect(() => {
     if (!visible) {
@@ -131,6 +303,7 @@ export function EditContentModal({
       hideSub.remove();
     };
   }, [visible]);
+
   const isTopicMode = target?.mode === 'topic';
   const canSave =
     !submitting &&
@@ -146,11 +319,10 @@ export function EditContentModal({
 
   const isDirty = Boolean(
     target &&
-      (draftContent !== (target.initialContent ?? '') ||
-        (isTopicMode && draftTitle !== (target.initialTitle ?? ''))),
+    (draftContent !== (target.initialContent ?? '') ||
+      (isTopicMode && draftTitle !== (target.initialTitle ?? ''))),
   );
 
-  // iOS convention (Mail / Notes): confirm before discarding unsaved changes.
   const requestClose = () => {
     if (submitting) return;
     if (!isDirty) {
@@ -176,6 +348,8 @@ export function EditContentModal({
     ]);
   };
 
+  const hasLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+
   return (
     <Modal
       visible={visible}
@@ -186,10 +360,12 @@ export function EditContentModal({
       <View
         style={[
           styles.root,
-          { backgroundColor: colors.card, paddingBottom: keyboardHeight },
+          {
+            backgroundColor: colors.card,
+            paddingBottom: Platform.OS === 'ios' ? 0 : keyboardHeight,
+          },
         ]}
       >
-        {/* Native-styled iOS 26 Modal Sheet Grabber + Capsule Toolbar Header */}
         {Platform.OS === 'ios' ? (
           <View style={styles.grabberWrap}>
             <View
@@ -222,7 +398,7 @@ export function EditContentModal({
             accessibilityLabel="取消编辑"
             style={({ pressed }) => [pressed && { opacity: 0.65 }]}
           >
-            {Platform.OS === 'ios' && isLiquidGlassAvailable() ? (
+            {hasLiquidGlass ? (
               <GlassView
                 glassEffectStyle="regular"
                 isInteractive
@@ -306,7 +482,6 @@ export function EditContentModal({
           </Pressable>
         </View>
 
-        {/* Title Input (only when editing OP main post) */}
         {isTopicMode ? (
           <View style={[styles.titleBox, { borderBottomColor: colors.divider }]}>
             <TextInput
@@ -322,14 +497,13 @@ export function EditContentModal({
           </View>
         ) : null}
 
-        {/* Markdown Body Editor */}
         <TextInput
           ref={bodyInputRef}
           autoFocus
           multiline
           editable={!submitting}
           value={draftContent}
-          onChangeText={setDraftContent}
+          onChangeText={handleBodyChangeText}
           onFocus={() => setStickerPanelOpen(false)}
           onSelectionChange={(e) => {
             bodySelectionRef.current = e.nativeEvent.selection;
@@ -337,80 +511,39 @@ export function EditContentModal({
           placeholder={isTopicMode ? '编辑主题正文（支持 Markdown）...' : '修改你的回复内容...'}
           placeholderTextColor={colors.textTertiary}
           textAlignVertical="top"
-          style={[typography.body, styles.bodyInput, { color: colors.textPrimary }]}
-        />
-
-        {/* Bottom Helper Toolbar */}
-        <View
           style={[
-            styles.toolbar,
+            typography.body,
+            styles.bodyInput,
             {
-              borderTopColor: colors.divider,
-              backgroundColor: colors.card,
+              color: colors.textPrimary,
               paddingBottom:
-                stickerPanelOpen || keyboardHeight > 0 ? 10 : Math.max(insets.bottom, 10),
+                Platform.OS === 'ios'
+                  ? keyboardHeight > 0
+                    ? keyboardHeight + 68
+                    : 88
+                  : spacing.md,
             },
           ]}
-        >
-          <View style={styles.toolChipsRow}>
-            {ENABLE_IMAGE_UPLOAD ? (
-              <Pressable
-                disabled={isUploading || submitting}
-                onPress={() => void pickAndUpload()}
-                accessibilityRole="button"
-                accessibilityLabel="插入图片"
-                style={({ pressed }) => [
-                  styles.toolActionChip,
-                  {
-                    backgroundColor: `${colors.brand}16`,
-                    opacity: isUploading || submitting ? 0.55 : pressed ? 0.72 : 1,
-                  },
-                ]}
-              >
-                {isUploading ? (
-                  <ActivityIndicator size="small" color={colors.brand} />
-                ) : (
-                  <Ionicons name="image-outline" size={17} color={colors.brand} />
-                )}
-                <Text style={[typography.nodePill, { color: colors.brand }]}>
-                  {isUploading ? '上传中...' : '图片'}
-                </Text>
-              </Pressable>
-            ) : null}
+        />
 
-            <Pressable
-              disabled={submitting}
-              onPress={handleToggleStickerPanel}
-              accessibilityRole="button"
-              accessibilityLabel={stickerPanelOpen ? '切换键盘' : '插入表情'}
-              style={({ pressed }) => [
-                styles.toolActionChip,
-                {
-                  backgroundColor: stickerPanelOpen ? colors.brand : `${colors.brand}16`,
-                  opacity: submitting ? 0.55 : pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={stickerPanelOpen ? 'keypad-outline' : 'happy-outline'}
-                size={17}
-                color={stickerPanelOpen ? '#FFFFFF' : colors.brand}
-              />
-              <Text
-                style={[
-                  typography.nodePill,
-                  { color: stickerPanelOpen ? '#FFFFFF' : colors.brand },
-                ]}
-              >
-                {stickerPanelOpen ? '键盘' : '表情'}
-              </Text>
-            </Pressable>
-          </View>
-
-          <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-            支持 Markdown 语法
-          </Text>
-        </View>
+        {/* iOS 真原生液态玻璃悬浮 Markdown 工具栏（与发布新主题完全统一） */}
+        <MarkdownToolbar
+          onAction={handleMarkdownAction}
+          showUploadImage={ENABLE_IMAGE_UPLOAD}
+          isUploadingImage={isUploading}
+          onUploadImage={() => void pickAndUpload()}
+          onToggleStickerPanel={handleToggleStickerPanel}
+          stickerPanelOpen={stickerPanelOpen}
+          onOpenBase64={() => setBase64ModalOpen(true)}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          canUndo={historyFlags.canUndo}
+          canRedo={historyFlags.canRedo}
+          onDismissKeyboard={() => {
+            Keyboard.dismiss();
+            setStickerPanelOpen(false);
+          }}
+        />
 
         {stickerPanelOpen ? (
           <NodeSeekStickerPanel
@@ -419,6 +552,31 @@ export function EditContentModal({
             bottomInset={Math.max(insets.bottom, 10)}
           />
         ) : null}
+
+        <LinkInsertModal
+          visible={linkModalOpen}
+          initialLabel={linkInitialLabel}
+          onClose={() => setLinkModalOpen(false)}
+          onConfirm={(label, url) => {
+            const mut = insertLink(draftContentRef.current, bodySelectionRef.current, label, url);
+            commitContent(mut.text, mut.selection);
+            setLinkModalOpen(false);
+          }}
+        />
+
+        <Base64EncodeModal
+          visible={base64ModalOpen}
+          onClose={() => setBase64ModalOpen(false)}
+          onConfirm={(encoded) => {
+            const mut = insertAtSelection(
+              draftContentRef.current,
+              bodySelectionRef.current,
+              encoded,
+            );
+            commitContent(mut.text, mut.selection);
+            setBase64ModalOpen(false);
+          }}
+        />
       </View>
     </Modal>
   );
@@ -484,28 +642,6 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
-    paddingBottom: spacing.md,
     lineHeight: 23,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  toolChipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  toolActionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    height: 32,
-    borderRadius: radius.pill,
   },
 });

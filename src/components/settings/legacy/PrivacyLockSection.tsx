@@ -85,11 +85,7 @@ export function PrivacyLockSection({ colors }: PrivacyLockSectionProps) {
     <>
       {/* Privacy Lock & Multitasking Blur Shield (Ported 1:1 from Qingbo) */}
       <Text
-        style={[
-          typography.sectionHeader,
-          styles.sectionTitle,
-          { color: colors.textSecondary },
-        ]}
+        style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
       >
         隐私锁与防窥保护
       </Text>
@@ -112,9 +108,7 @@ export function PrivacyLockSection({ colors }: PrivacyLockSectionProps) {
 
         {privacyLockEnabled ? (
           <>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              自动锁定策略
-            </Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>自动锁定策略</Text>
             <View style={styles.optionRow}>
               {(
                 [

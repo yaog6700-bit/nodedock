@@ -74,12 +74,7 @@ function LinkInsertSheetBody({
       ]}
     >
       <Toolbar>
-        <Form
-          modifiers={[
-            navigationTitle('插入链接'),
-            navigationBarTitleDisplayMode('inline'),
-          ]}
-        >
+        <Form modifiers={[navigationTitle('插入链接'), navigationBarTitleDisplayMode('inline')]}>
           <Section title="链接地址">
             <TextField
               placeholder="https://example.com"
@@ -110,10 +105,7 @@ function LinkInsertSheetBody({
             <TextField
               placeholder={initialLabel || '留空则直接显示链接地址'}
               onTextChange={setLabel}
-              modifiers={[
-                autocorrectionDisabled(true),
-                submitLabel('done'),
-              ]}
+              modifiers={[autocorrectionDisabled(true), submitLabel('done')]}
             />
           </Section>
         </Form>
@@ -123,11 +115,7 @@ function LinkInsertSheetBody({
             <Button label="取消" onPress={onClose} />
           </ToolbarItem>
           <ToolbarItem placement="confirmationAction">
-            <Button
-              label="插入"
-              onPress={handleConfirm}
-              modifiers={[disabled(!canConfirm)]}
-            />
+            <Button label="插入" onPress={handleConfirm} modifiers={[disabled(!canConfirm)]} />
           </ToolbarItem>
         </Toolbar.Content>
       </Toolbar>

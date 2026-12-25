@@ -171,8 +171,7 @@ export function LiquidGlassTabBar({
 
   const trackBg = colors.isDark ? 'rgba(255, 255, 255, 0.065)' : 'rgba(118, 118, 128, 0.105)';
   const fallbackPillBg = colors.isDark ? 'rgba(99, 99, 104, 0.78)' : '#FFFFFF';
-  const activeTextColor =
-    accentColor === 'default' ? colors.textPrimary : colors.brand;
+  const activeTextColor = accentColor === 'default' ? colors.textPrimary : colors.brand;
 
   return (
     <View style={[styles.outerRow, { backgroundColor: colors.card }]}>
@@ -186,7 +185,10 @@ export function LiquidGlassTabBar({
             rowWidthSV.value = w;
           }}
         >
-          <View accessibilityRole="tablist" style={[styles.trackRail, { backgroundColor: trackBg }]}>
+          <View
+            accessibilityRole="tablist"
+            style={[styles.trackRail, { backgroundColor: trackBg }]}
+          >
             <Animated.View
               pointerEvents="none"
               style={[
@@ -275,11 +277,7 @@ export function LiquidGlassTabBar({
                 accessibilityLabel="编辑首页标签"
                 style={({ pressed }) => [styles.editPressFill, pressed && { opacity: 0.65 }]}
               >
-                <SymbolView
-                  name="slider.horizontal.3"
-                  size={15.5}
-                  tintColor={colors.textPrimary}
-                />
+                <SymbolView name="slider.horizontal.3" size={15.5} tintColor={colors.textPrimary} />
               </Pressable>
             </GlassView>
           ) : (
@@ -300,11 +298,7 @@ export function LiquidGlassTabBar({
               ]}
             >
               {Platform.OS === 'ios' ? (
-                <SymbolView
-                  name="slider.horizontal.3"
-                  size={15}
-                  tintColor={colors.textSecondary}
-                />
+                <SymbolView name="slider.horizontal.3" size={15} tintColor={colors.textSecondary} />
               ) : (
                 <Ionicons name="options-outline" size={17} color={colors.textSecondary} />
               )}

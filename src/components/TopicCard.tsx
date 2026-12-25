@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { stripHtml, type TopicSummary } from '@/api';
@@ -51,15 +51,21 @@ export function TopicCard({
   const viewMode = viewModeOverride ?? theme.viewMode;
   const typography = typographyOverride ?? theme.typography;
   const showTopicPreview = showTopicPreviewOverride ?? theme.showTopicPreview;
-  const isRead = useIsTopicRead(topic.id);
+  const isRead = useIsTopicRead(topic.id, dimWhenRead);
   const showAsRead = dimWhenRead && isRead && !selected;
-  const titleColor = showAsRead ? colors.textSecondary : colors.textPrimary;
+  const titleColor = showAsRead ? colors.textVisited : colors.textPrimary;
   const isCard = viewMode === 'card';
   const pinColor = accentColor === 'default' ? '#FF6B2C' : colors.brand;
-  const previewText =
-    showTopicPreview && showPreview
-      ? (topic.content || stripHtml(topic.contentRendered)).slice(0, 320).replace(/\s+/g, ' ').trim()
-      : '';
+  const previewText = useMemo(
+    () =>
+      showTopicPreview && showPreview
+        ? (topic.content || stripHtml(topic.contentRendered))
+            .slice(0, 320)
+            .replace(/\s+/g, ' ')
+            .trim()
+        : '',
+    [showPreview, showTopicPreview, topic.content, topic.contentRendered],
+  );
   // 没有时间（例如个人主页主题列表接口不返回时间）时，连同前面的「•」一起不显示
   const timeLabel = timestampLabel ?? formatRelativeTime(topic.lastTouched || topic.created);
 
@@ -116,8 +122,9 @@ export function TopicCard({
           />
 
           <Text
-            style={[typography.username, { color: colors.textPrimary }]}
+            style={[typography.username, styles.usernameText, { color: colors.textPrimary }]}
             numberOfLines={1}
+            ellipsizeMode="tail"
             maxFontSizeMultiplier={1.35}
           >
             {topic.member?.username ?? '匿名'}
@@ -126,6 +133,7 @@ export function TopicCard({
           <RoleBadges
             badges={topic.member?.badges}
             skipPro={Boolean(topic.member?.isPro)}
+            maxBadges={2}
           />
           <UserMetaBadges username={topic.member?.username} />
         </Pressable>
@@ -169,6 +177,27 @@ export function TopicCard({
           </View>
         ) : null}
 
+        {topic.isPinned ? (
+          Platform.OS === 'ios' ? (
+            <SymbolView
+              name="pin.fill"
+              size={11.5}
+              tintColor={pinColor}
+              style={styles.pinIcon}
+              accessibilityLabel="置顶主题"
+            />
+          ) : (
+            <Ionicons
+              name="pin"
+              size={12.5}
+              color={pinColor}
+              style={styles.pinIcon}
+              accessibilityLabel="置顶主题"
+              allowFontScaling={false}
+            />
+          )
+        ) : null}
+
         {topic.node ? (
           <Pressable
             hitSlop={8}
@@ -200,12 +229,7 @@ export function TopicCard({
             style={[styles.pinBadge, { backgroundColor: `${pinColor}1A` }]}
           >
             {Platform.OS === 'ios' ? (
-              <SymbolView
-                name="pin.fill"
-                size={11.5}
-                tintColor={pinColor}
-                style={styles.pinIcon}
-              />
+              <SymbolView name="pin.fill" size={11.5} tintColor={pinColor} style={styles.pinIcon} />
             ) : (
               <Ionicons name="pin" size={12} color={pinColor} style={styles.pinIcon} />
             )}
@@ -295,7 +319,12 @@ const styles = StyleSheet.create({
   authorTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  usernameText: {
     flexShrink: 1,
   },
   authorTriggerPressed: {

@@ -55,7 +55,9 @@ export function parseMemberMetaCache(raw: string | null, nowMs = Date.now()): Me
       if (!updatedAt || nowMs - updatedAt > MEMBER_META_CACHE_TTL_MS) continue;
       const hasUsefulField =
         typeof item.rank === 'number' ||
-        (typeof item.created === 'number' && item.created > 0);
+        (typeof item.created === 'number' && item.created > 0) ||
+        typeof item.nPost === 'number' ||
+        typeof item.nComment === 'number';
       if (!hasUsefulField) continue;
       entries.push([
         key,
@@ -112,6 +114,7 @@ function schedulePersist() {
     persistTimer = null;
     void setPrefItem(STORAGE_KEYS.MEMBER_META_CACHE, JSON.stringify(snapshot));
   }, 500);
+  (persistTimer as unknown as { unref?: () => void }).unref?.();
 }
 
 export function recordCachedMemberMeta(input: {
@@ -190,7 +193,11 @@ export function getCachedMemberMeta(
 }
 
 export function formatJoinDays(createdUnixSec?: number, nowMs = Date.now()): string | null {
-  if (typeof createdUnixSec !== 'number' || !Number.isFinite(createdUnixSec) || createdUnixSec <= 0) {
+  if (
+    typeof createdUnixSec !== 'number' ||
+    !Number.isFinite(createdUnixSec) ||
+    createdUnixSec <= 0
+  ) {
     return null;
   }
   const diffMs = nowMs - createdUnixSec * 1000;

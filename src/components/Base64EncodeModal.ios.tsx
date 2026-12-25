@@ -75,12 +75,7 @@ function Base64EncodeSheetBody({
       ]}
     >
       <Toolbar>
-        <Form
-          modifiers={[
-            navigationTitle('Base64 编码'),
-            navigationBarTitleDisplayMode('inline'),
-          ]}
-        >
+        <Form modifiers={[navigationTitle('Base64 编码'), navigationBarTitleDisplayMode('inline')]}>
           <Section
             title="原始文字"
             footer={
@@ -152,11 +147,7 @@ export function Base64EncodeModal({ visible, onClose, onConfirm }: Base64EncodeM
           if (!open) onClose();
         }}
       >
-        <Base64EncodeSheetBody
-          brandColor={colors.brand}
-          onClose={onClose}
-          onConfirm={onConfirm}
-        />
+        <Base64EncodeSheetBody brandColor={colors.brand} onClose={onClose} onConfirm={onConfirm} />
       </BottomSheet>
     </Host>
   );

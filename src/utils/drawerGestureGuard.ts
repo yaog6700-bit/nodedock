@@ -7,6 +7,23 @@ let lastDrawerGestureEndedAt = 0;
 
 const GESTURE_COOLDOWN_MS = 350;
 
+let registeredOpenDrawer: (() => void) | null = null;
+
+export function registerAppDrawerOpener(fn: (() => void) | null): () => void {
+  registeredOpenDrawer = fn;
+  return () => {
+    if (registeredOpenDrawer === fn) {
+      registeredOpenDrawer = null;
+    }
+  };
+}
+
+export function triggerOpenAppDrawer(): boolean {
+  if (!registeredOpenDrawer) return false;
+  registeredOpenDrawer();
+  return true;
+}
+
 export function onDrawerGestureStart(): void {
   isDrawerGesturing = true;
 }

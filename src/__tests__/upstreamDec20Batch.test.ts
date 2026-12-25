@@ -27,10 +27,7 @@ import {
   resolvePeerCoverPreset,
   resolveProfileCover,
 } from '@/utils/profileCoverTheme';
-import {
-  isNodesListScrollMounted,
-  supportsTabBarMinimize,
-} from '@/utils/tabBarScrollSync';
+import { isNodesListScrollMounted, supportsTabBarMinimize } from '@/utils/tabBarScrollSync';
 import { compileTitleFilters } from '@/utils/titleFilter';
 import {
   buildUserListsSnapshot,
@@ -182,9 +179,7 @@ describe('userListsSnapshotCache (NodeDock adaptations)', () => {
     const raw = JSON.stringify(built);
     const parsed = parseUserListsSnapshot(raw, now + 1000);
     expect(parsed).not.toBeNull();
-    expect(
-      parseUserListsSnapshot(raw, now + USER_LISTS_SNAPSHOT_MAX_AGE_MS + 1000),
-    ).toBeNull();
+    expect(parseUserListsSnapshot(raw, now + USER_LISTS_SNAPSHOT_MAX_AGE_MS + 1000)).toBeNull();
 
     const qc = new QueryClient();
     const wrongOutcome = seedUserListsSnapshotToQueryClient(
@@ -290,9 +285,7 @@ describe('moderationSnapshot, tabBarScrollSync & typography cache', () => {
       hiddenTopics: [{ id: 404, hiddenAt: 1 }],
       hiddenReplyIds: [],
     });
-    setTitleFilterSnapshot(
-      compileTitleFilters([{ pattern: 'AFF推广', createdAt: 1 }]),
-    );
+    setTitleFilterSnapshot(compileTitleFilters([{ pattern: 'AFF推广', createdAt: 1 }]));
 
     expect(isTopicModeratedSnapshot(1, 'SPAMMER', '普通标题')).toBe(true);
     expect(isTopicModeratedSnapshot(404, 'normal', '普通标题')).toBe(true);

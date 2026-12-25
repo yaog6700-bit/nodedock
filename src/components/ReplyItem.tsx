@@ -269,33 +269,34 @@ function ReplyItemBody({
                   onPressMember(reply.member.username);
                 }
               }}
-              style={({ pressed }) => [
-                styles.authorTrigger,
-                pressed ? { opacity: 0.65 } : null,
-              ]}
+              style={({ pressed }) => [styles.authorTrigger, pressed ? { opacity: 0.65 } : null]}
             >
               <Text
-                style={[typography.username, { color: colors.textPrimary }]}
+                style={[typography.username, styles.usernameText, { color: colors.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
                 maxFontSizeMultiplier={1.35}
               >
                 {reply.member.username}
               </Text>
-              {reply.member.isPro ? <ProBadge /> : null}
-              <RoleBadges
-                badges={reply.member.badges ?? reply.badges}
-                skipPro={Boolean(reply.member.isPro)}
-              />
             </Pressable>
+
+            {reply.member.isPro ? <ProBadge /> : null}
+            <RoleBadges
+              badges={reply.member.badges ?? reply.badges}
+              skipPro={Boolean(reply.member.isPro)}
+            />
 
             <UserMetaBadges
               username={reply.member.username}
+              viaNodeDock={reply.viaNodeDock}
               onPressTag={() => handlePressAuthorCard(true)}
             />
 
             {isOp ? (
-              <View style={[styles.threadOpBadge, { backgroundColor: `${colors.brand}1E` }]}>
-                <Text style={[styles.threadOpText, { color: colors.brand }]} maxFontSizeMultiplier={1.35}>
-                  楼主
+              <View style={[styles.opBadge, { backgroundColor: colors.brand }]}>
+                <Text style={styles.opText} maxFontSizeMultiplier={1.35}>
+                  OP
                 </Text>
               </View>
             ) : null}
@@ -312,7 +313,10 @@ function ReplyItemBody({
                 ) : (
                   <Ionicons name="pin" size={10} color={pinColor} style={styles.pinReplyIcon} />
                 )}
-                <Text style={[styles.pinReplyText, { color: pinColor }]} maxFontSizeMultiplier={1.3}>
+                <Text
+                  style={[styles.pinReplyText, { color: pinColor }]}
+                  maxFontSizeMultiplier={1.3}
+                >
                   置顶
                 </Text>
               </View>
@@ -470,9 +474,7 @@ function ReplyItemBody({
             hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel={
-              threadRow.isCollapsed
-                ? `展开 ${threadRow.descendantCount} 条回复`
-                : '折叠子回复'
+              threadRow.isCollapsed ? `展开 ${threadRow.descendantCount} 条回复` : '折叠子回复'
             }
             onPress={() => {
               void Haptics.selectionAsync();
@@ -521,10 +523,7 @@ function ReplyItemBody({
                 onPressMember(reply.member.username);
               }
             }}
-            style={({ pressed }) => [
-              styles.authorTrigger,
-              pressed ? { opacity: 0.65 } : null,
-            ]}
+            style={({ pressed }) => [styles.authorTrigger, pressed ? { opacity: 0.65 } : null]}
           >
             <AvatarImage
               uri={reply.member.avatar}
@@ -534,20 +533,24 @@ function ReplyItemBody({
             />
 
             <Text
-              style={[typography.username, { color: colors.textPrimary }]}
+              style={[typography.username, styles.usernameText, { color: colors.textPrimary }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
               maxFontSizeMultiplier={1.35}
             >
               {reply.member.username}
             </Text>
-            {reply.member.isPro ? <ProBadge /> : null}
-            <RoleBadges
-              badges={reply.member.badges ?? reply.badges}
-              skipPro={Boolean(reply.member.isPro)}
-            />
           </Pressable>
+
+          {reply.member.isPro ? <ProBadge /> : null}
+          <RoleBadges
+            badges={reply.member.badges ?? reply.badges}
+            skipPro={Boolean(reply.member.isPro)}
+          />
 
           <UserMetaBadges
             username={reply.member.username}
+            viaNodeDock={reply.viaNodeDock}
             onPressTag={() => handlePressAuthorCard(true)}
           />
 
@@ -808,17 +811,25 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+    minWidth: 0,
     gap: 6,
   },
   header: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    rowGap: 4,
   },
   authorTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  usernameText: {
+    flexShrink: 1,
   },
   avatar: {
     width: 20,
@@ -870,13 +881,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.lg,
-    marginTop: 2,
+    minHeight: 36,
   },
   replyAction: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 2,
+    minHeight: 36,
+    paddingVertical: 4,
   },
   quotedList: {
     gap: 6,
@@ -942,8 +954,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
-    paddingTop: 3,
-    paddingBottom: 1,
+    minHeight: 36,
   },
   threadToggleHit: {
     position: 'absolute',

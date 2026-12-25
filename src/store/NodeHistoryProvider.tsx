@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import {
@@ -50,6 +58,21 @@ const NodeHistoryActionsContext = createContext<NodeHistoryActionsContextValue>(
 export function NodeHistoryProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<NodeHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const itemsRef = useRef<NodeHistoryItem[]>([]);
+  const clearedBeforeLoadRef = useRef(false);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const enqueuePersist = useCallback((serialized: string) => {
+    const task = persistQueueRef.current.then(
+      () => setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, serialized),
+      () => setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, serialized),
+    );
+    persistQueueRef.current = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -59,16 +82,21 @@ export function NodeHistoryProvider({ children }: { children: React.ReactNode })
         const loadedItems = sanitizeNodeHistory(parseRawNodeHistory(raw));
         if (!active) return;
 
-        setItems((prev) => {
-          if (prev.length === 0) return loadedItems;
-          const merged = mergeNodeHistoryLists(prev, loadedItems);
-          void setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, JSON.stringify(merged));
-          return merged;
-        });
-      } catch {
-        if (active) {
-          setItems((prev) => prev);
+        if (clearedBeforeLoadRef.current) {
+          return;
         }
+        const current = itemsRef.current;
+        if (current.length === 0) {
+          itemsRef.current = loadedItems;
+          setItems(loadedItems);
+        } else {
+          const merged = mergeNodeHistoryLists(current, loadedItems);
+          itemsRef.current = merged;
+          setItems(merged);
+          void enqueuePersist(JSON.stringify(merged));
+        }
+      } catch {
+        // Keep current in-memory items on storage error
       } finally {
         if (active) {
           setIsLoaded(true);
@@ -79,44 +107,55 @@ export function NodeHistoryProvider({ children }: { children: React.ReactNode })
     return () => {
       active = false;
     };
-  }, []);
+  }, [enqueuePersist]);
 
-  const recordNodeVisit = useCallback((node: NodeVisitInput) => {
-    if (!node || !node.name?.trim()) return;
-    setItems((prev) => {
+  const recordNodeVisit = useCallback(
+    (node: NodeVisitInput) => {
+      if (!node || !node.name?.trim()) return;
+      const prev = itemsRef.current;
       const next = upsertNodeHistory(prev, node, Date.now());
-      if (next === prev) return prev;
-      void setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+      if (next === prev) return;
+      itemsRef.current = next;
+      setItems(next);
+      void enqueuePersist(JSON.stringify(next));
+    },
+    [enqueuePersist],
+  );
 
-  const enrichNodeVisit = useCallback((node: NodeVisitInput) => {
-    if (!node || !node.name?.trim()) return;
-    setItems((prev) => {
+  const enrichNodeVisit = useCallback(
+    (node: NodeVisitInput) => {
+      if (!node || !node.name?.trim()) return;
+      const prev = itemsRef.current;
       const next = upsertNodeHistory(prev, node, Date.now(), { preserveOrderIfExisting: true });
-      if (next === prev) return prev;
-      void setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+      if (next === prev) return;
+      itemsRef.current = next;
+      setItems(next);
+      void enqueuePersist(JSON.stringify(next));
+    },
+    [enqueuePersist],
+  );
 
-  const removeNodeHistoryItem = useCallback((nodeName: string) => {
-    const trimmed = nodeName.trim();
-    if (!trimmed) return;
-    const lower = trimmed.toLowerCase();
-    setItems((prev) => {
+  const removeNodeHistoryItem = useCallback(
+    (nodeName: string) => {
+      const trimmed = nodeName.trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      const prev = itemsRef.current;
       const next = prev.filter((item) => item.name.toLowerCase() !== lower);
-      if (next.length === prev.length) return prev;
-      void setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+      if (next.length === prev.length) return;
+      itemsRef.current = next;
+      setItems(next);
+      void enqueuePersist(JSON.stringify(next));
+    },
+    [enqueuePersist],
+  );
 
   const clearNodeHistory = useCallback(async () => {
+    clearedBeforeLoadRef.current = true;
+    itemsRef.current = [];
     setItems([]);
-    await setPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES, JSON.stringify([]));
-  }, []);
+    await enqueuePersist(JSON.stringify([]));
+  }, [enqueuePersist]);
 
   const actionsValue = useMemo<NodeHistoryActionsContextValue>(
     () => ({

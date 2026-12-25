@@ -65,10 +65,11 @@ export function NotificationRow({
           backgroundColor: pressed ? colors.surface2 : selected ? `${colors.brand}12` : colors.card,
           borderBottomColor: colors.divider,
         },
-        isCard && isUnread && {
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: `${colors.brand}45`,
-        },
+        isCard &&
+          isUnread && {
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: `${colors.brand}45`,
+          },
         selected && getSelectedRowStyle(isCard, colors.brand),
       ]}
     >

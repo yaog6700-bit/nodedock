@@ -16,6 +16,7 @@ import type { BalanceInfo } from '@/api/parsers';
 import { queryKeys } from '@/api/queryKeys';
 import type { AuthMode, Member, RateLimitInfo, WebSession } from '@/api/types';
 import { isWithinUnreadMutationCooldown } from '@/api/unreadCooldown';
+import { invalidatePostPageCache } from '@/api/web';
 import {
   clearNotificationTrackingState,
   disableBackgroundNotifications,
@@ -82,6 +83,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [webSessionExpired, setWebSessionExpired] = useState(false);
   const webSessionRef = useRef<WebSession | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inflightPersistRef = useRef<Promise<void> | null>(null);
+  const sessionMutationSeqRef = useRef(0);
   const loggingOutRef = useRef<Promise<void> | null>(null);
   const [host, setHostState] = useState<ApiHost>(DEFAULT_API_HOST);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -96,15 +99,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const scheduleSessionPersist = useCallback(() => {
     cancelPendingSessionPersist();
+    const scheduledSeq = sessionMutationSeqRef.current;
     persistTimerRef.current = setTimeout(() => {
       persistTimerRef.current = null;
+      if (sessionMutationSeqRef.current !== scheduledSeq) return;
       const latest = webSessionRef.current;
       if (!latest) return;
-      void setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(latest)).then((ok) => {
-        if (!ok) {
-          toastError('保存登录状态失败', '本地安全存储写入异常，重启应用后可能需要重新登录');
+      const writeSeq = sessionMutationSeqRef.current;
+      const writeTask = setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(latest)).then(
+        (ok) => {
+          if (sessionMutationSeqRef.current !== writeSeq) {
+            if (!webSessionRef.current) {
+              void deleteSecureItem(STORAGE_KEYS.WEB_SESSION);
+            }
+            return;
+          }
+          if (!ok) {
+            toastError('保存登录状态失败', '本地安全存储写入异常，重启应用后可能需要重新登录');
+          }
+        },
+      );
+      const tracked = writeTask.finally(() => {
+        if (inflightPersistRef.current === tracked) {
+          inflightPersistRef.current = null;
         }
       });
+      inflightPersistRef.current = tracked;
     }, SESSION_PERSIST_DEBOUNCE_MS);
   }, [cancelPendingSessionPersist]);
 
@@ -117,6 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const cachedOnce = webSession?.once;
 
     const task = (async () => {
+      sessionMutationSeqRef.current += 1;
       try {
         cancelPendingSessionPersist();
         // 先清空会话并卸载后台隐藏的 NodeSeekWebActionHost WebView，防止清 Cookie 期间隐藏 WebView 仍持有或回写旧会话
@@ -135,6 +156,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logger.warn('[AuthProvider] Remote signout failed during logout:', err);
       } finally {
         cancelPendingSessionPersist();
+        if (inflightPersistRef.current) {
+          await inflightPersistRef.current.catch(() => undefined);
+        }
         await Promise.allSettled([
           deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
           clearNotificationTrackingState(),
@@ -216,13 +240,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
     });
 
+    const hydrateStartSeq = sessionMutationSeqRef.current;
     (async () => {
       try {
         const [savedWebJson] = await Promise.all([
           getSecureItem(STORAGE_KEYS.WEB_SESSION),
           refreshNodeSeekCookieCache(),
         ]);
-        if (!active) return;
+        if (!active || sessionMutationSeqRef.current !== hydrateStartSeq || loggingOutRef.current) {
+          return;
+        }
 
         let parsedWebSession: WebSession | null = null;
         if (savedWebJson) {
@@ -255,7 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })();
 
-  return () => {
+    return () => {
       active = false;
       cancelPendingSessionPersist();
     };
@@ -268,8 +295,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       webSession?.username ?? null,
       webSession?.avatar ?? null,
       WEB_USER_AGENT,
+      false,
+      webSession?.uid ?? null,
     );
-  }, [isHydrated, webSession?.username, webSession?.avatar]);
+  }, [isHydrated, webSession?.username, webSession?.avatar, webSession?.uid]);
 
   const loginWithWebSession = useCallback(
     async (input: Omit<WebSession, 'loggedInAt'>): Promise<Member> => {
@@ -277,7 +306,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await loggingOutRef.current;
       }
 
+      sessionMutationSeqRef.current += 1;
       cancelPendingSessionPersist();
+      if (inflightPersistRef.current) {
+        await inflightPersistRef.current.catch(() => undefined);
+      }
       const nextSession: WebSession = {
         ...input,
         loggedInAt: Date.now(),
@@ -306,6 +339,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       queryClient.setQueryData(queryKeys.me(), member);
+      invalidatePostPageCache();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.topics() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.balance() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.checkinStatus() });
@@ -327,7 +362,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!trimmed) return;
       const current = webSessionRef.current;
       if (current) {
+        sessionMutationSeqRef.current += 1;
         cancelPendingSessionPersist();
+        if (inflightPersistRef.current) {
+          await inflightPersistRef.current.catch(() => undefined);
+        }
         const updated: WebSession = {
           ...current,
           avatar: trimmed,
@@ -335,7 +374,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         webSessionRef.current = updated;
         setWebSession(updated);
         await setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(updated));
-        await syncNativeLaunchAccount(updated.username, trimmed, WEB_USER_AGENT, true);
+        await syncNativeLaunchAccount(
+          updated.username,
+          trimmed,
+          WEB_USER_AGENT,
+          true,
+          updated.uid ?? null,
+        );
       }
     },
     [cancelPendingSessionPersist],
@@ -348,6 +393,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const cachedOnce = webSession?.once;
     const task = (async () => {
+      sessionMutationSeqRef.current += 1;
       try {
         cancelPendingSessionPersist();
         webSessionRef.current = null;
@@ -364,6 +410,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logger.warn('[AuthProvider] Remote signout failed during resetAppAuth:', err);
       } finally {
         cancelPendingSessionPersist();
+        if (inflightPersistRef.current) {
+          await inflightPersistRef.current.catch(() => undefined);
+        }
         await Promise.allSettled([
           disableBackgroundNotifications(),
           clearAllStorage(),
@@ -400,9 +449,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const hasWeb = Boolean(webSession?.username);
   const authMode: AuthMode = hasWeb ? 'web' : 'guest';
-  const accountKey = webSession?.username
-    ? `user:${webSession.username.toLowerCase()}`
-    : 'guest';
+  const accountKey = webSession?.username ? `user:${webSession.username.toLowerCase()}` : 'guest';
 
   const value = useMemo<AuthContextValue>(
     () => ({

@@ -64,6 +64,7 @@ export function CloudflareSilentVerifier() {
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
+    let mounted = true;
     const finish = (outcome: SilentVerifyOutcome) => {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
@@ -71,7 +72,9 @@ export function CloudflareSilentVerifier() {
       }
       const resolve = resolverRef.current;
       resolverRef.current = null;
-      setSession(null);
+      if (mounted) {
+        setSession(null);
+      }
       if (!resolve) return;
       if (outcome === 'passed') {
         // 把 WebView 拿到的 cf_clearance 同步给原生请求
@@ -87,6 +90,10 @@ export function CloudflareSilentVerifier() {
       () =>
         new Promise<SilentVerifyOutcome>((resolve) => {
           void ensureCookieHeaderInWebView('nodeseek.com', getWebSession()?.cookie).finally(() => {
+            if (!mounted) {
+              resolve('unavailable');
+              return;
+            }
             resolverRef.current = resolve;
             timerRef.current = setTimeout(() => finish('timeout'), VERIFY_TIMEOUT_MS);
             setSession(Date.now());
@@ -94,6 +101,7 @@ export function CloudflareSilentVerifier() {
         }),
     );
     return () => {
+      mounted = false;
       registerSilentVerifier(null);
       finishRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);

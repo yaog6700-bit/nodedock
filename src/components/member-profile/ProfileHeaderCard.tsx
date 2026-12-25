@@ -14,11 +14,15 @@ import Animated, {
 
 import type { BalanceInfo, Member } from '@/api';
 import { AvatarImage } from '@/components/AvatarImage';
+import { ClientIconBadge } from '@/components/ClientIconBadge';
 import { AccountShortcuts } from '@/components/member-profile/AccountShortcuts';
 import { ProfileCoverPattern } from '@/components/member-profile/ProfileCoverPattern';
 import { openMemberQuickCard } from '@/components/MemberQuickCardModal';
 import { ProBadge } from '@/components/ProBadge';
 import { RoleBadges } from '@/components/RoleBadges';
+import { useAuth } from '@/store/AuthProvider';
+import { useRecordedClientBadgeUser } from '@/store/clientBadgeStore';
+import { useDevicePrefs } from '@/store/devicePrefs';
 import { formatJoinDays } from '@/store/memberMetaCache';
 import { useUserTag } from '@/store/userTagsStore';
 import { typography, type AppColors } from '@/theme/tokens';
@@ -69,7 +73,19 @@ export function ProfileHeaderCard({
   const selfBalanceRank = myBalance ? (myBalance.rank ?? myBalance.silver ?? 0) : 0;
   const rank = isSelf ? selfBalanceRank || (member?.rank ?? 0) : (member?.rank ?? 0);
   const joinDaysLabel = formatJoinDays(member?.created);
-  const userTag = useUserTag(member?.username ?? username);
+  const profileName = member?.username ?? username;
+  const userTag = useUserTag(profileName);
+  const { webSession } = useAuth();
+  const { clientBadgeStamp } = useDevicePrefs();
+  const recordedClientUser = useRecordedClientBadgeUser(profileName);
+  const showClientIconBadge = Boolean(
+    recordedClientUser ||
+    (clientBadgeStamp &&
+      (isOwnProfile ||
+        (profileName &&
+          webSession?.username &&
+          profileName.trim().toLowerCase() === webSession.username.trim().toLowerCase()))),
+  );
   const collapseProgress = useCollapseProgress();
 
   useAnimatedReaction(
@@ -150,11 +166,8 @@ export function ProfileHeaderCard({
               {member?.username ?? username ?? (isLoadingMember ? '加载中...' : 'NodeSeek 用户')}
             </Text>
             {member?.isPro ? <ProBadge /> : null}
-            <RoleBadges
-              badges={member?.badges}
-              skipPro={Boolean(member?.isPro)}
-              onCover
-            />
+            <RoleBadges badges={member?.badges} skipPro={Boolean(member?.isPro)} onCover />
+            {showClientIconBadge ? <ClientIconBadge size={18} onCover /> : null}
             {rank > 0 ? (
               <View style={styles.levelPill}>
                 <Text style={styles.levelPillText} allowFontScaling={false}>
@@ -265,7 +278,10 @@ export function ProfileHeaderCard({
                 ]}
               >
                 <Ionicons name="chatbubble-ellipses" size={14} color="#FFFFFF" />
-                <Text style={[styles.peerPillLabel, { color: '#FFFFFF' }]} maxFontSizeMultiplier={1.35}>
+                <Text
+                  style={[styles.peerPillLabel, { color: '#FFFFFF' }]}
+                  maxFontSizeMultiplier={1.35}
+                >
                   私信
                 </Text>
               </Pressable>

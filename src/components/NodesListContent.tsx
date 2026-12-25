@@ -1,11 +1,20 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { LegendList } from '@legendapp/list/react-native';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { noop, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAllNodes, type NodeSummary } from '@/api';
@@ -24,6 +33,7 @@ import { useNodeHistory } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { subscribeTabRetap } from '@/utils/homeTabRetapBus';
 import { showActionMenu } from '@/utils/moderationActions';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { isNodesListScrollMounted, scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
@@ -63,14 +73,20 @@ export function NodesListContent({
   const { colors, typography } = useAppTheme();
   const { hasWebSession, accountKey, isHydrated } = useAuth();
   const queryClient = useQueryClient();
-  const { isFocused, hasVisited } = useHasVisitedScreen(
-    `${accountKey}|${hasWebSession ? 1 : 0}`,
-  );
+  const { isFocused, hasVisited } = useHasVisitedScreen(`${accountKey}|${hasWebSession ? 1 : 0}`);
   const { items: nodeHistoryItems, removeNodeHistoryItem, clearNodeHistory } = useNodeHistory();
   const insets = useSafeAreaInsets();
   const [category, setCategory] = useState<NodeSeekBoardGroupKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(NODES_PAGE_SIZE);
+  const nodesListRef = useRef<LegendListRef | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') return;
+    return subscribeTabRetap('nodes', () => {
+      nodesListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, []);
 
   const { data: allNodesData, isLoading, error, refetch } = useAllNodes(hasVisited);
   const allNodes = useMemo(() => allNodesData ?? [], [allNodesData]);
@@ -210,9 +226,7 @@ export function NodesListContent({
       if (isDrawerGestureBlockingTap()) return;
       void Haptics.selectionAsync();
       if (isHydrated) {
-        void queryClient
-          .query(nodeDetailOptions(queryClient, node, { hasWebSession }))
-          .catch(noop);
+        void queryClient.query(nodeDetailOptions(queryClient, node, { hasWebSession })).catch(noop);
       }
       if (isSplitPrimary && onSelectNode) {
         onSelectNode(node);
@@ -247,17 +261,21 @@ export function NodesListContent({
   const handleConfirmClearNodeHistory = useCallback(() => {
     if (enrichedHistoryNodes.length === 0) return;
     void Haptics.selectionAsync();
-    Alert.alert('清空最近访问', `确定要清空全部 ${enrichedHistoryNodes.length} 个最近访问版块吗？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '确认清空',
-        style: 'destructive',
-        onPress: () => {
-          void clearNodeHistory();
-          toastSuccess('已清空最近访问版块');
+    Alert.alert(
+      '清空最近访问',
+      `确定要清空全部 ${enrichedHistoryNodes.length} 个最近访问版块吗？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确认清空',
+          style: 'destructive',
+          onPress: () => {
+            void clearNodeHistory();
+            toastSuccess('已清空最近访问版块');
+          },
         },
-      },
-    ]);
+      ],
+    );
   }, [clearNodeHistory, enrichedHistoryNodes.length]);
 
   const activeSelectedNode = isSplitPrimary ? selectedNodeName : null;
@@ -376,7 +394,7 @@ export function NodesListContent({
       </View>
     ) : undefined
   ) : (
-    historyHeader ?? undefined
+    (historyHeader ?? undefined)
   );
 
   const body = (
@@ -426,60 +444,65 @@ export function NodesListContent({
       ) : (
         <View style={styles.splitContainer}>
           <LegendList
-          style={styles.splitContainer}
-          data={visibleNodes}
-          extraData={activeSelectedNode}
-          keyExtractor={(item) => item.name}
-          estimatedItemSize={64}
-          recycleItems
-          onLayout={(event) => {
-            if (
-              canSyncTabBarScroll &&
-              !hasSyncedLayoutRef.current &&
-              event.nativeEvent.layout.height > 0
-            ) {
-              hasSyncedLayoutRef.current = true;
-              scheduleTabBarScrollSync({ force: true });
-            }
-          }}
-          contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
-          keyboardDismissMode="on-drag"
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: insets.bottom + spacing.xl },
-          ]}
-          refreshControl={refreshControl}
-          onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.4}
-          ListHeaderComponent={listHeaderComponent}
-          ListFooterComponent={
-            <ListFooter
-              isLoadingMore={false}
-              hasMore={hasMoreNodes}
-              hasItems={visibleNodes.length > 0}
-              endLabel="已显示全部版块"
-            />
-          }
-          renderItem={({ item }) => (
-            <NodeRow
-              node={item}
-              selected={activeSelectedNode === item.name}
-              onPress={handleOpenNode}
-            />
-          )}
-          ListEmptyComponent={
-            <EmptyState
-              icon="search-outline"
-              title="未找到匹配的版块"
-              description={
-                trimmedQuery.length > 0
-                  ? `没有找到包含「${searchQuery.trim()}」的版块`
-                  : '该分组下暂无版块'
+            ref={nodesListRef}
+            style={styles.splitContainer}
+            data={visibleNodes}
+            extraData={activeSelectedNode}
+            keyExtractor={(item) => item.name}
+            estimatedItemSize={64}
+            recycleItems
+            onLayout={(event) => {
+              if (
+                canSyncTabBarScroll &&
+                !hasSyncedLayoutRef.current &&
+                event.nativeEvent.layout.height > 0
+              ) {
+                hasSyncedLayoutRef.current = true;
+                scheduleTabBarScrollSync({ force: true });
               }
-            />
-          }
+            }}
+            contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: insets.bottom + spacing.xl },
+            ]}
+            refreshControl={refreshControl}
+            onEndReached={handleLoadMore}
+            onEndReachedThreshold={0.4}
+            ListHeaderComponent={listHeaderComponent}
+            ListFooterComponent={
+              <ListFooter
+                isLoadingMore={false}
+                hasMore={hasMoreNodes}
+                hasItems={visibleNodes.length > 0}
+                endLabel="已显示全部版块"
+              />
+            }
+            renderItem={({ item }) => (
+              <NodeRow
+                node={item}
+                selected={activeSelectedNode === item.name}
+                onPress={handleOpenNode}
+              />
+            )}
+            ListEmptyComponent={
+              <EmptyState
+                icon="search-outline"
+                title="未找到匹配的版块"
+                description={
+                  trimmedQuery.length > 0
+                    ? `没有找到包含「${searchQuery.trim()}」的版块`
+                    : '该分组下暂无版块'
+                }
+              />
+            }
           />
-          <RefreshFeedbackPill refreshing={refreshing} feedback={feedback} onHidden={clearFeedback} />
+          <RefreshFeedbackPill
+            refreshing={refreshing}
+            feedback={feedback}
+            onHidden={clearFeedback}
+          />
         </View>
       )}
     </>

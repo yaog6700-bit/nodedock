@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -325,17 +326,34 @@ export default function WebSigninScreen() {
       <Stack.Screen
         options={{
           title: isSwitchMode ? '切换 NodeSeek 账号' : '登录 NodeSeek',
-          headerRight: () => (
-            <Pressable
-              hitSlop={10}
-              onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-              style={styles.headerBtn}
-            >
-              <Ionicons name="close" size={22} color={colors.textPrimary} />
-            </Pressable>
-          ),
+          ...(Platform.OS === 'ios'
+            ? {}
+            : {
+                headerRight: () => (
+                  <Pressable
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭登录窗口"
+                    onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                    style={styles.headerBtn}
+                  >
+                    <Ionicons name="close" size={22} color={colors.textPrimary} />
+                  </Pressable>
+                ),
+              }),
         }}
       />
+      {Platform.OS === 'ios' ? (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            icon="xmark"
+            accessibilityLabel="关闭登录窗口"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          >
+            关闭
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      ) : null}
 
       <View
         style={[

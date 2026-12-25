@@ -3,17 +3,14 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getDevicePrefs } from '@/store/devicePrefs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
-import {
-  parseNodeSeekTopicLink,
-  resolveTopicLinkInitialFloor,
-} from '@/utils/nodeseekLinks';
+import { parseNodeSeekTopicLink, resolveTopicLinkInitialFloor } from '@/utils/nodeseekLinks';
 import { toastInfo } from '@/utils/toast';
 
 /** 同一段剪贴板内容的提示冷却时间，避免每次切回 App 都打扰。 */
@@ -23,7 +20,7 @@ const AUTO_HIDE_MS = 8000;
 /**
  * 回到前台时用 Clipboard.hasUrlAsync() 只判断「剪贴板里有没有链接」，
  * 这一步不会读取内容，也不会触发 iOS 的「允许粘贴」弹窗。
- * 真正读取由用户点击系统粘贴按钮（iOS 16+ UIPasteControl）或「粘贴并打开」完成。
+ * 真正读取仅在用户主动点击提示条右侧「打开」按钮时触发。
  */
 export function ClipboardLinkDetector() {
   const { colors } = useAppTheme();
@@ -108,8 +105,6 @@ export function ClipboardLinkDetector() {
 
   if (!visible) return null;
 
-  const useSystemPasteButton = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable;
-
   return (
     <Animated.View
       entering={FadeInUp.duration(220)}
@@ -128,31 +123,18 @@ export function ClipboardLinkDetector() {
         <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
           剪贴板中有链接，打开帖子？
         </Text>
-        {useSystemPasteButton ? (
-          <Clipboard.ClipboardPasteButton
-            acceptedContentTypes={['url', 'plain-text']}
-            displayMode="labelOnly"
-            cornerStyle="capsule"
-            backgroundColor={colors.brand}
-            foregroundColor="#FFFFFF"
-            style={styles.pasteButton}
-            onPress={(data) => {
-              openFromText(data.type === 'text' ? data.text : null);
-            }}
-          />
-        ) : (
-          <Pressable
-            onPress={() => void handleManualPaste()}
-            accessibilityRole="button"
-            accessibilityLabel="粘贴并打开"
-            style={({ pressed }) => [
-              styles.manualButton,
-              { backgroundColor: colors.brand, opacity: pressed ? 0.8 : 1 },
-            ]}
-          >
-            <Text style={styles.manualButtonText}>粘贴并打开</Text>
-          </Pressable>
-        )}
+        <Pressable
+          onPress={() => void handleManualPaste()}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="打开"
+          style={({ pressed }) => [
+            styles.manualButton,
+            { backgroundColor: colors.brand, opacity: pressed ? 0.8 : 1 },
+          ]}
+        >
+          <Text style={styles.manualButtonText}>打开</Text>
+        </Pressable>
         <Pressable onPress={hide} hitSlop={10} accessibilityRole="button" accessibilityLabel="关闭">
           <Ionicons name="close" size={18} color={colors.textTertiary} />
         </Pressable>
@@ -189,18 +171,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
   },
-  pasteButton: {
-    width: 76,
-    height: 32,
-  },
   manualButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minWidth: 56,
+    height: 30,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: radius.pill,
   },
   manualButtonText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '600',
+    lineHeight: 16,
   },
 });

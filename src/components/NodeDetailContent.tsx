@@ -246,59 +246,59 @@ export function NodeDetailContent({
   const listBody = (
     <View style={styles.container}>
       <LegendList
-      ref={listRef}
-      data={topics}
-      extraData={selectedTopicId}
-      keyExtractor={(item) => String(item.id)}
-      estimatedItemSize={120}
-      recycleItems
-      contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
-      ListHeaderComponent={headerComponent}
-      contentContainerStyle={
-        viewMode === 'card' ? styles.cardListContent : styles.classicListContent
-      }
-      refreshControl={refreshControl}
-      renderItem={({ item }) => (
-        <SwipeableTopicCard
-          topic={item}
-          selected={selectedTopicId === item.id}
-          alwaysAllowSwipe
-          onPress={handleOpenTopic}
-          onPressMember={handleOpenMember}
-        />
-      )}
-      onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
-          void fetchNextPage({ cancelRefetch: false });
+        ref={listRef}
+        data={topics}
+        extraData={selectedTopicId}
+        keyExtractor={(item) => String(item.id)}
+        estimatedItemSize={120}
+        recycleItems
+        contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
+        ListHeaderComponent={headerComponent}
+        contentContainerStyle={
+          viewMode === 'card' ? styles.cardListContent : styles.classicListContent
         }
-      }}
-      onEndReachedThreshold={1.2}
-      ListEmptyComponent={
-        showTopicsSkeleton ? (
-          <TopicListSkeleton
-            count={6}
-            style={viewMode === 'card' && !headerComponent ? styles.skeletonTopPad : undefined}
+        refreshControl={refreshControl}
+        renderItem={({ item }) => (
+          <SwipeableTopicCard
+            topic={item}
+            selected={selectedTopicId === item.id}
+            alwaysAllowSwipe
+            onPress={handleOpenTopic}
+            onPressMember={handleOpenMember}
           />
-        ) : error ? (
-          <EmptyState
-            icon="cloud-offline-outline"
-            title="加载节点失败"
-            description={error instanceof Error ? error.message : '请稍后重试'}
-            actionLabel="重试"
-            onAction={() => void refetch()}
-          />
-        ) : emptyFill.capped ? (
-          <EmptyState
-            icon="funnel-outline"
-            title="已过滤掉较多内容"
-            description="最近几页的主题都被置顶设置或屏蔽规则过滤了"
-            actionLabel="继续加载"
-            onAction={emptyFill.resume}
-          />
-        ) : (
-          <EmptyState icon="albums-outline" title="该节点暂无主题" />
-        )
-      }
+        )}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+            void fetchNextPage({ cancelRefetch: false });
+          }
+        }}
+        onEndReachedThreshold={1.2}
+        ListEmptyComponent={
+          showTopicsSkeleton ? (
+            <TopicListSkeleton
+              count={6}
+              style={viewMode === 'card' && !headerComponent ? styles.skeletonTopPad : undefined}
+            />
+          ) : error ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="加载节点失败"
+              description={error instanceof Error ? error.message : '请稍后重试'}
+              actionLabel="重试"
+              onAction={() => void refetch()}
+            />
+          ) : emptyFill.capped ? (
+            <EmptyState
+              icon="funnel-outline"
+              title="已过滤掉较多内容"
+              description="最近几页的主题都被置顶设置或屏蔽规则过滤了"
+              actionLabel="继续加载"
+              onAction={emptyFill.resume}
+            />
+          ) : (
+            <EmptyState icon="albums-outline" title="该节点暂无主题" />
+          )
+        }
         ListFooterComponent={
           <ListFooter
             isLoadingMore={isFetchingNextPage}

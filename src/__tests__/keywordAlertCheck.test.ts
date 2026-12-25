@@ -130,8 +130,18 @@ describe('runKeywordAlertCheck', () => {
     await seedSettings();
     await AsyncStorage.setItem(STORAGE_KEYS.KEYWORD_ALERT_LAST_TOPIC_ID, '10');
     mockList
-      .mockResolvedValueOnce(page([{ id: 14, title: '无关' }, { id: 13, title: '无关' }]))
-      .mockResolvedValueOnce(page([{ id: 12, title: '无关' }, { id: 11, title: '出 NAS' }]))
+      .mockResolvedValueOnce(
+        page([
+          { id: 14, title: '无关' },
+          { id: 13, title: '无关' },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        page([
+          { id: 12, title: '无关' },
+          { id: 11, title: '出 NAS' },
+        ]),
+      )
       .mockResolvedValueOnce(page([{ id: 10, title: '旧帖' }]));
     await expect(runKeywordAlertCheck(options, true)).resolves.toBe(true);
     expect(mockList).toHaveBeenCalledTimes(3);

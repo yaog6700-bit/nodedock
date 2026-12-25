@@ -213,9 +213,9 @@ export function useTopicActions({
   const topicAuthorName = topic?.member?.username;
   const isSelfTopicAuthor = Boolean(
     topic?.isMe ||
-      (topicAuthorName &&
-        webSession?.username &&
-        topicAuthorName.toLowerCase() === webSession.username.toLowerCase()),
+    (topicAuthorName &&
+      webSession?.username &&
+      topicAuthorName.toLowerCase() === webSession.username.toLowerCase()),
   );
 
   const handleShareTopic = () => {
@@ -476,9 +476,7 @@ export function useTopicActions({
   };
 
   const handleThankTopic = () => {
-    const alreadyUpvoted = Boolean(
-      isTopicUpvoted ?? actionState?.isUpvoted ?? topic?.isLiked,
-    );
+    const alreadyUpvoted = Boolean(isTopicUpvoted ?? actionState?.isUpvoted ?? topic?.isLiked);
     const alreadyChickenLegged = Boolean(
       isTopicChickenLegged ?? actionState?.isChickenLegged ?? topic?.isChickenLegged,
     );
@@ -544,8 +542,7 @@ export function useTopicActions({
   };
 
   const handleThankReply = (reply: Reply) => {
-    const alreadyUpvoted =
-      Boolean(reply.isLiked) || Boolean(upvotedReplySet?.has(reply.id));
+    const alreadyUpvoted = Boolean(reply.isLiked) || Boolean(upvotedReplySet?.has(reply.id));
     const alreadyChickenLegged =
       Boolean(reply.isChickenLegged) || Boolean(chickenLeggedReplySet?.has(reply.id));
     if (alreadyUpvoted && alreadyChickenLegged) return;

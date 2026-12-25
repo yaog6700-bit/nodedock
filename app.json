@@ -2,7 +2,7 @@
   "expo": {
     "name": "NodeDock",
     "slug": "ns2",
-    "version": "1.0.6",
+    "version": "1.0.8",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -12,13 +12,13 @@
       "fallbackToCacheTimeout": 0
     },
     "orientation": "portrait",
-    "icon": "./assets/app-icons/dark-1.png",
+    "icon": "./assets/app-icons/loupe.png",
     "scheme": "nodedock",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/app-icons/dark-1.png",
+      "icon": "./assets/app-icons/loupe.png",
       "bundleIdentifier": "com.dododook.nodedock",
-      "buildNumber": "13",
+      "buildNumber": "14",
       "supportsTablet": false,
       "infoPlist": {
         "CFBundleDevelopmentRegion": "zh-Hans",
@@ -46,15 +46,15 @@
     "android": {
       "versionCode": 5,
       "adaptiveIcon": {
-        "backgroundColor": "#000000",
-        "foregroundImage": "./assets/app-icons/dark-1.png"
+        "backgroundColor": "#2D7FF9",
+        "foregroundImage": "./assets/app-icons/loupe.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.dododook.nodedock"
     },
     "web": {
       "output": "single",
-      "favicon": "./assets/app-icons/dark-1.png"
+      "favicon": "./assets/app-icons/loupe.png"
     },
     "plugins": [
       "expo-router",
@@ -77,11 +77,11 @@
         "expo-alternate-app-icons",
         [
           {
-            "name": "Loupe",
-            "ios": "./assets/app-icons/loupe.png",
+            "name": "Penguin",
+            "ios": "./assets/app-icons/dark-1.png",
             "android": {
-              "foregroundImage": "./assets/app-icons/loupe.png",
-              "backgroundColor": "#2D7FF9"
+              "foregroundImage": "./assets/app-icons/dark-1.png",
+              "backgroundColor": "#000000"
             }
           }
         ]

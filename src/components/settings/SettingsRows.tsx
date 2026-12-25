@@ -1,11 +1,4 @@
-import {
-  Button,
-  HStack,
-  Image,
-  Spacer,
-  Text,
-  VStack,
-} from '@expo/ui/swift-ui';
+import { Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import {
   background,
   font,
@@ -219,10 +212,7 @@ export function SettingsValueRow({ title, value, systemName, color }: SettingsVa
       <SettingsIconTitle title={title} systemName={systemName} color={color} />
       <Spacer />
       <Text
-        modifiers={[
-          foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-          lineLimit(1),
-        ]}
+        modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' }), lineLimit(1)]}
       >
         {value}
       </Text>

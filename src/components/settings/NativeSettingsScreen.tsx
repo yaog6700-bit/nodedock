@@ -35,7 +35,7 @@ import * as Haptics from 'expo-haptics';
 import { Image as ExpoImage } from 'expo-image';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Linking, StyleSheet } from 'react-native';
+import { ActionSheetIOS, Alert, Linking, Platform, StyleSheet } from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD, useCurrentMember } from '@/api';
 import { AvatarImage } from '@/components/AvatarImage';
@@ -64,12 +64,15 @@ import {
   setQuietHoursSettings,
   useQuietHoursSettings,
 } from '@/services/backgroundNotifications';
+import { previewHolidayCelebration, stopHolidayCelebration } from '@/services/holidayCelebration';
 import { formatQuietRange } from '@/services/quietHours';
 import { useAuth } from '@/store/AuthProvider';
 import { useKeywordAlertSettings } from '@/store/keywordAlerts';
 import {
   setAutoMinimizeTabBar,
+  setClientBadgeStamp,
   setClipboardLinkDetect,
+  setHolidayEffects,
   setImageWifiOnly,
   setListSwipeActions,
   setShowPinnedTopics,
@@ -85,6 +88,7 @@ import {
   type ExternalLinkMode,
   type FontSizeMode,
   type ReplyDisplayMode,
+  type ReplySortOrder,
   type ThemeMode,
   type ViewMode,
 } from '@/theme/ThemeProvider';
@@ -111,6 +115,7 @@ import {
   eraseLocalAccount,
 } from '@/utils/accountDeletion';
 import { SHORTCUT_LINKS } from '@/utils/deepLinks';
+import { HOLIDAY_PREVIEW_OPTIONS } from '@/utils/holidayEffects';
 import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { SUPPORT_EMAIL } from '@/utils/moderationActions';
 import { formatBytes, inspectAppStorage } from '@/utils/storageCache';
@@ -137,6 +142,11 @@ const REPLY_MODE_OPTIONS: { key: ReplyDisplayMode; label: string }[] = [
   { key: 'flat', label: '平铺' },
   { key: 'quote', label: '引用' },
   { key: 'thread', label: '树状' },
+];
+
+const REPLY_SORT_OPTIONS: { key: ReplySortOrder; label: string }[] = [
+  { key: 'default', label: '默认（正序）' },
+  { key: 'latest', label: '最新（倒序）' },
 ];
 
 const CONTENT_IMAGE_MODE_OPTIONS: { key: ContentImageMode; label: string }[] = [
@@ -176,6 +186,8 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
     setShowTopicPreview,
     replyDisplayMode,
     setReplyDisplayMode,
+    replySortOrder,
+    setReplySortOrder,
     fontSizeMode,
     setFontSizeMode,
     accentColor,
@@ -196,6 +208,8 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
     showPinnedTopics,
     silentChallengeVerify,
     autoMinimizeTabBar,
+    clientBadgeStamp,
+    holidayEffects,
   } = useDevicePrefs();
   const { clearAllModeration, resetEula } = useModeration();
   const { data: rawMember } = useCurrentMember({ enabled: hasVisited });
@@ -211,7 +225,7 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
   const { isConfigured: nodeImageConfigured } = useNodeImageConfig();
   const { blockedUsers, hiddenTopics } = useModeration();
   const moderationCount = blockedUsers.length + hiddenTopics.length;
-  const appVersion = Constants.expoConfig?.version ?? '1.0.6';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.8';
   const appStoreId =
     (Constants.expoConfig?.extra as { appStoreId?: string } | undefined)?.appStoreId ||
     '6846087574';
@@ -237,8 +251,7 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
   const seekMail = useSeekMailEntry();
   const [launchAnimEnabled, setLaunchAnimEnabled] = useState(true);
   const [privacyLockEnabled, setPrivacyLockEnabled] = useState(false);
-  const [privacyGracePeriod, setPrivacyGracePeriod] =
-    useState<PrivacyLockGracePeriod>('immediate');
+  const [privacyGracePeriod, setPrivacyGracePeriod] = useState<PrivacyLockGracePeriod>('immediate');
   const [blurInAppSwitcher, setBlurInAppSwitcher] = useState(false);
   const [biometryTitle, setBiometryTitle] = useState('面容 ID');
   const [togglingPrivacyLock, setTogglingPrivacyLock] = useState(false);
@@ -299,10 +312,14 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
         const result = await enableBackgroundNotifications();
         if (!result.granted) {
           setBgNotifyEnabled(false);
-          Alert.alert('未开启系统通知权限', '请在系统设置中允许 NodeDock 发送通知后再开启此功能。', [
-            { text: '取消', style: 'cancel' },
-            { text: '前往系统设置', onPress: () => void Linking.openSettings() },
-          ]);
+          Alert.alert(
+            '未开启系统通知权限',
+            '请在系统设置中允许 NodeDock 发送通知后再开启此功能。',
+            [
+              { text: '取消', style: 'cancel' },
+              { text: '前往系统设置', onPress: () => void Linking.openSettings() },
+            ],
+          );
           return;
         }
         toastSuccess(
@@ -444,7 +461,13 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
           {/* MARK: 外观 */}
           <Section title="外观">
             <Picker
-              label={<SettingsIconTitle title="主题模式" systemName="circle.lefthalf.filled" color="indigo" />}
+              label={
+                <SettingsIconTitle
+                  title="主题模式"
+                  systemName="circle.lefthalf.filled"
+                  color="indigo"
+                />
+              }
               selection={themeMode}
               onSelectionChange={(next: string) => {
                 selectionHaptic();
@@ -460,7 +483,9 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             </Picker>
 
             <Picker
-              label={<SettingsIconTitle title="主题色" systemName="paintpalette.fill" color="pink" />}
+              label={
+                <SettingsIconTitle title="主题色" systemName="paintpalette.fill" color="pink" />
+              }
               selection={accentSelection}
               onSelectionChange={(next: string) => {
                 if (next === CUSTOM_ACCENT_KEY) return;
@@ -482,7 +507,11 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             </Picker>
 
             <HStack spacing={8}>
-              <SettingsIconTitle title="自定义颜色" systemName="eyedropper.halffull" color="purple" />
+              <SettingsIconTitle
+                title="自定义颜色"
+                systemName="eyedropper.halffull"
+                color="purple"
+              />
               <Spacer />
               <ColorPicker
                 selection={colors.brand}
@@ -496,7 +525,9 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             </HStack>
 
             <Picker
-              label={<SettingsIconTitle title="文字大小" systemName="textformat.size" color="blue" />}
+              label={
+                <SettingsIconTitle title="文字大小" systemName="textformat.size" color="blue" />
+              }
               selection={fontSizeMode}
               onSelectionChange={(next: string) => {
                 selectionHaptic();
@@ -545,6 +576,50 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
               </Toggle>
             ) : null}
 
+            <Toggle
+              isOn={holidayEffects}
+              onIsOnChange={(next) => {
+                selectionHaptic();
+                setHolidayEffects(next);
+                if (!next) {
+                  stopHolidayCelebration();
+                }
+              }}
+            >
+              <SettingsIconTitle
+                title="节日氛围彩蛋"
+                subtitle="圣诞、跨年元旦、除夕春节打开应用与签到时飘落节日粒子"
+                systemName="snowflake"
+                color="cyan"
+              />
+            </Toggle>
+
+            {holidayEffects && Platform.OS === 'ios' ? (
+              <SettingsLinkRow
+                title="预览节日特效"
+                subtitle="随时体验圣诞瑞雪、跨年彩雨与新春红包"
+                systemName="wand.and.stars"
+                color="pink"
+                onPress={() => {
+                  selectionHaptic();
+                  const options = [...HOLIDAY_PREVIEW_OPTIONS.map((o) => o.label), '取消'];
+                  ActionSheetIOS.showActionSheetWithOptions(
+                    {
+                      title: '选择要预览的节日氛围特效',
+                      options,
+                      cancelButtonIndex: options.length - 1,
+                    },
+                    (buttonIndex) => {
+                      const chosen = HOLIDAY_PREVIEW_OPTIONS[buttonIndex];
+                      if (chosen) {
+                        previewHolidayCelebration(chosen.key);
+                      }
+                    },
+                  );
+                }}
+              />
+            ) : null}
+
             {SUPPORTS_TAB_BAR_MINIMIZE ? (
               <Toggle
                 isOn={autoMinimizeTabBar}
@@ -566,7 +641,13 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
           {/* MARK: 阅读 */}
           <Section title="阅读">
             <Picker
-              label={<SettingsIconTitle title="列表样式" systemName="list.bullet.rectangle.fill" color="teal" />}
+              label={
+                <SettingsIconTitle
+                  title="列表样式"
+                  systemName="list.bullet.rectangle.fill"
+                  color="teal"
+                />
+              }
               selection={viewMode}
               onSelectionChange={(next: string) => {
                 selectionHaptic();
@@ -684,6 +765,21 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
               />
             </Toggle>
 
+            <Toggle
+              isOn={clientBadgeStamp}
+              onIsOnChange={(next) => {
+                selectionHaptic();
+                setClientBadgeStamp(next);
+              }}
+            >
+              <SettingsIconTitle
+                title="NodeDock 客户端专属徽章"
+                subtitle="发帖与回复时附带网页端不可见的隐形标识，仅在 NodeDock 客户端内向同好展示徽章"
+                systemName="safari.fill"
+                color="cyan"
+              />
+            </Toggle>
+
             <Picker
               label={
                 <SettingsIconTitle
@@ -707,7 +803,31 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             </Picker>
 
             <Picker
-              label={<SettingsIconTitle title="外链打开方式" systemName="safari.fill" color="cyan" />}
+              label={
+                <SettingsIconTitle
+                  title="回复排序"
+                  systemName="arrow.up.arrow.down.circle.fill"
+                  color="indigo"
+                />
+              }
+              selection={replySortOrder}
+              onSelectionChange={(next: string) => {
+                selectionHaptic();
+                setReplySortOrder(next as ReplySortOrder);
+              }}
+              modifiers={[pickerStyle('menu')]}
+            >
+              {REPLY_SORT_OPTIONS.map((opt) => (
+                <Text key={opt.key} modifiers={[tag(opt.key)]}>
+                  {opt.label}
+                </Text>
+              ))}
+            </Picker>
+
+            <Picker
+              label={
+                <SettingsIconTitle title="外链打开方式" systemName="safari.fill" color="cyan" />
+              }
               selection={externalLinkMode}
               onSelectionChange={(next: string) => {
                 selectionHaptic();
@@ -896,7 +1016,11 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
                 void setAutoCheckinEnabled(next);
               }}
             >
-              <SettingsIconTitle title="自动签到" systemName="calendar.badge.checkmark" color="green" />
+              <SettingsIconTitle
+                title="自动签到"
+                systemName="calendar.badge.checkmark"
+                color="green"
+              />
             </Toggle>
             <Toggle
               isOn={autoCheckinRandomMode}
@@ -919,7 +1043,9 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             title="网络"
             footer={
               <Text>
-                遇到 Cloudflare 安全验证时，先在后台打开一次验证页自动通过，成功后重试刚才的请求。每小时最多尝试 3 次，失败仍会提示你手动验证。
+                遇到 Cloudflare
+                安全验证时，先在后台打开一次验证页自动通过，成功后重试刚才的请求。每小时最多尝试 3
+                次，失败仍会提示你手动验证。
               </Text>
             }
           >
@@ -943,7 +1069,8 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             title="快捷指令"
             footer={
               <Text>
-                点一下复制链接。在「快捷指令」App 新建快捷指令，添加「打开 URL」操作并粘贴，即可用 Siri 或主屏幕图标直达。
+                点一下复制链接。在「快捷指令」App 新建快捷指令，添加「打开 URL」操作并粘贴，即可用
+                Siri 或主屏幕图标直达。
               </Text>
             }
           >
@@ -967,6 +1094,13 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
 
           {/* MARK: 扩展服务 */}
           <Section title="扩展服务">
+            <SettingsLinkRow
+              title="抽奖助手"
+              subtitle="开奖本地通知提醒、中奖查询与抽奖链接生成"
+              systemName="gift.fill"
+              color="pink"
+              onPress={() => router.push('/lucky-assistant')}
+            />
             <SettingsLinkRow
               title="生图服务"
               systemName="sparkles"
@@ -1043,7 +1177,11 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
                     void handleToggleBlurSwitcher(next);
                   }}
                 >
-                  <SettingsIconTitle title="多任务模糊防窥" systemName="eye.slash.fill" color="indigo" />
+                  <SettingsIconTitle
+                    title="多任务模糊防窥"
+                    systemName="eye.slash.fill"
+                    color="indigo"
+                  />
                 </Toggle>
               )}
               <SettingsLinkRow
@@ -1071,7 +1209,9 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             title="通知"
             footer={
               <Text>
-                {bgNotifyEnabled && quietHours.enabled && quietHours.startMinutes !== quietHours.endMinutes
+                {bgNotifyEnabled &&
+                quietHours.enabled &&
+                quietHours.startMinutes !== quietHours.endMinutes
                   ? `免打扰时段（${formatQuietRange(quietHours.startMinutes, quietHours.endMinutes)}）内所有通知静音不弹窗，仍保留桌面未读角标。`
                   : '由系统在后台定时检查新消息并推送本地通知，同步桌面角标，账号凭证仅保存在本机。'}
               </Text>
@@ -1182,7 +1322,10 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
             title="关于"
             footer={
               <Text>
-                联系 {SUPPORT_EMAIL}。开发者会在 24 小时内移除违规内容，并处理发布该内容的用户。NodeDock 是独立的非官方第三方 NodeSeek 社区客户端，与 NodeSeek 官方无隶属关系；基于开源项目 lusfern/v2pal (MIT) 构建与致谢。
+                联系 {SUPPORT_EMAIL}。开发者会在 24
+                小时内移除违规内容，并处理发布该内容的用户。NodeDock 是独立的非官方第三方 NodeSeek
+                社区客户端，与 NodeSeek 官方无隶属关系；基于开源项目 lusfern/v2pal (MIT)
+                构建与致谢。
               </Text>
             }
           >
@@ -1210,7 +1353,9 @@ export function NativeSettingsScreen({ title = '设置' }: { title?: string } = 
               systemName="envelope.fill"
               color="red"
               external
-              onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=NodeDock%20举报不良内容`)}
+              onPress={() =>
+                void Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=NodeDock%20举报不良内容`)
+              }
             />
             <SettingsLinkRow
               title="给 NodeDock 评分"

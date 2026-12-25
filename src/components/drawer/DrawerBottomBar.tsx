@@ -1,7 +1,8 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
+import { SymbolView } from 'expo-symbols';
 import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 
 import type { ViewMode } from '@/theme/ThemeProvider';
 import type { AppColors } from '@/theme/tokens';
@@ -24,12 +25,7 @@ export function DrawerBottomBar({
   onOpenAppearanceSheet,
 }: DrawerBottomBarProps) {
   return (
-    <View
-      style={[
-        styles.bottomBarWrap,
-        { paddingBottom: Math.max(bottomInset, 10) },
-      ]}
-    >
+    <View style={[styles.bottomBarWrap, { paddingBottom: Math.max(bottomInset, 10) }]}>
       <View style={styles.bottomBar}>
         <Pressable
           hitSlop={8}
@@ -41,15 +37,25 @@ export function DrawerBottomBar({
           accessibilityLabel="主题风格与外观"
           style={({ pressed }) => [styles.sunMoonBtn, pressed && { opacity: 0.65 }]}
         >
-          <Ionicons
-            name={colors.isDark ? 'moon' : 'sunny-outline'}
-            size={21}
-            color={colors.textPrimary}
-          />
+          {Platform.OS === 'ios' ? (
+            <SymbolView
+              name={colors.isDark ? 'moon.fill' : 'sun.max'}
+              size={19}
+              tintColor={colors.textPrimary}
+            />
+          ) : (
+            <Ionicons
+              name={colors.isDark ? 'moon' : 'sunny-outline'}
+              size={21}
+              color={colors.textPrimary}
+            />
+          )}
         </Pressable>
 
         {/* 1-Tap `卡片 ⇄ 经典` Segmented Capsule Pill (1:1 with Qingbo's bottom-right persona pill) */}
         <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="列表布局切换"
           style={[
             styles.personaCapsule,
             {
@@ -68,16 +74,17 @@ export function DrawerBottomBar({
             return (
               <Pressable
                 key={item.key}
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                accessibilityRole="radio"
+                accessibilityLabel={`${item.label}布局`}
+                accessibilityState={{ selected }}
                 onPress={() => {
                   if (!selected) {
                     void Haptics.selectionAsync();
                     onSelectViewMode(item.key);
                   }
                 }}
-                style={[
-                  styles.personaOption,
-                  selected && { backgroundColor: colors.textPrimary },
-                ]}
+                style={[styles.personaOption, selected && { backgroundColor: colors.textPrimary }]}
               >
                 <Text
                   style={[

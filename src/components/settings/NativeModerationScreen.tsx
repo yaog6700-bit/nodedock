@@ -20,11 +20,7 @@ import { openMemberQuickCard } from '@/components/MemberQuickCardModal';
 import { SafeScreen } from '@/components/SafeScreen';
 import { getIosNativeFormScreenOptions, SettingsIcon } from '@/components/settings/SettingsRows';
 import { useModeration } from '@/store/ModerationProvider';
-import {
-  getUserTagColorPreset,
-  removeUserTag,
-  useAllUserTags,
-} from '@/store/userTagsStore';
+import { getUserTagColorPreset, removeUserTag, useAllUserTags } from '@/store/userTagsStore';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { formatDate } from '@/utils/format';
 import { toastSuccess } from '@/utils/toast';
@@ -191,11 +187,7 @@ export function NativeModerationScreen() {
             {userTags.length === 0 ? (
               <HStack spacing={12}>
                 <SettingsIcon systemName="tag.fill" color="blue" />
-                <Text
-                  modifiers={[
-                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                  ]}
-                >
+                <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
                   暂无已标记用户
                 </Text>
                 <Spacer />
@@ -277,129 +269,119 @@ export function NativeModerationScreen() {
               />
             </Section>
           ) : null}
-            {blockedUsers.length > 0 ? (
-              <Section
-                title={`已屏蔽用户 (${blockedUsers.length})`}
-                footer={
-                  <Text
-                    modifiers={[
-                      font({ textStyle: 'footnote' }),
-                      foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                    ]}
-                  >
-                    向左滑动或点击右侧按钮即可解除屏蔽。
-                  </Text>
-                }
-              >
-                {blockedUsers.map((item) => (
-                  <SwipeActions key={item.username.toLowerCase()}>
-                    <HStack spacing={12}>
-                      <SettingsIcon systemName="person.crop.circle.badge.xmark" color="red" />
-                      <VStack alignment="leading" spacing={2}>
-                        <Text
-                          modifiers={[
-                            font({ weight: 'semibold' }),
-                            foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                          ]}
-                        >
-                          {`@${item.username}`}
-                        </Text>
-                        <Text
-                          modifiers={[
-                            font({ textStyle: 'caption' }),
-                            foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                          ]}
-                        >
-                          {`屏蔽于 ${formatDate(Math.floor(item.blockedAt / 1000))}`}
-                        </Text>
-                      </VStack>
-                      <Spacer />
-                      <Button
-                        label="解除"
-                        onPress={() => void handleUnblock(item.username)}
-                      />
-                    </HStack>
-                    <SwipeActions.Actions edge="trailing">
-                      <Button
-                        role="destructive"
-                        label="解除屏蔽"
-                        onPress={() => void handleUnblock(item.username)}
-                      />
-                    </SwipeActions.Actions>
-                  </SwipeActions>
-                ))}
-              </Section>
-            ) : null}
+          {blockedUsers.length > 0 ? (
+            <Section
+              title={`已屏蔽用户 (${blockedUsers.length})`}
+              footer={
+                <Text
+                  modifiers={[
+                    font({ textStyle: 'footnote' }),
+                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+                  ]}
+                >
+                  向左滑动或点击右侧按钮即可解除屏蔽。
+                </Text>
+              }
+            >
+              {blockedUsers.map((item) => (
+                <SwipeActions key={item.username.toLowerCase()}>
+                  <HStack spacing={12}>
+                    <SettingsIcon systemName="person.crop.circle.badge.xmark" color="red" />
+                    <VStack alignment="leading" spacing={2}>
+                      <Text
+                        modifiers={[
+                          font({ weight: 'semibold' }),
+                          foregroundStyle({ type: 'hierarchical', style: 'primary' }),
+                        ]}
+                      >
+                        {`@${item.username}`}
+                      </Text>
+                      <Text
+                        modifiers={[
+                          font({ textStyle: 'caption' }),
+                          foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+                        ]}
+                      >
+                        {`屏蔽于 ${formatDate(Math.floor(item.blockedAt / 1000))}`}
+                      </Text>
+                    </VStack>
+                    <Spacer />
+                    <Button label="解除" onPress={() => void handleUnblock(item.username)} />
+                  </HStack>
+                  <SwipeActions.Actions edge="trailing">
+                    <Button
+                      role="destructive"
+                      label="解除屏蔽"
+                      onPress={() => void handleUnblock(item.username)}
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              ))}
+            </Section>
+          ) : null}
 
-            {hiddenTopics.length > 0 ? (
-              <Section title={`已隐藏主题 (${hiddenTopics.length})`}>
-                {hiddenTopics.map((item) => (
-                  <SwipeActions key={item.id}>
-                    <HStack spacing={12}>
-                      <SettingsIcon systemName="eye.slash.fill" color="orange" />
-                      <VStack alignment="leading" spacing={2}>
-                        <Text
-                          modifiers={[
-                            foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                            lineLimit(2),
-                          ]}
-                        >
-                          {item.title || `主题 #${item.id}`}
-                        </Text>
-                        <Text
-                          modifiers={[
-                            font({ textStyle: 'caption' }),
-                            foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                          ]}
-                        >
-                          {`#${item.id} · 隐藏于 ${formatDate(Math.floor(item.hiddenAt / 1000))}`}
-                        </Text>
-                      </VStack>
-                      <Spacer />
-                      <Button
-                        label="恢复"
-                        onPress={() => void handleUnhideTopic(item.id)}
-                      />
-                    </HStack>
-                    <SwipeActions.Actions edge="trailing">
-                      <Button
-                        label="恢复显示"
-                        onPress={() => void handleUnhideTopic(item.id)}
-                      />
-                    </SwipeActions.Actions>
-                  </SwipeActions>
-                ))}
-              </Section>
-            ) : null}
+          {hiddenTopics.length > 0 ? (
+            <Section title={`已隐藏主题 (${hiddenTopics.length})`}>
+              {hiddenTopics.map((item) => (
+                <SwipeActions key={item.id}>
+                  <HStack spacing={12}>
+                    <SettingsIcon systemName="eye.slash.fill" color="orange" />
+                    <VStack alignment="leading" spacing={2}>
+                      <Text
+                        modifiers={[
+                          foregroundStyle({ type: 'hierarchical', style: 'primary' }),
+                          lineLimit(2),
+                        ]}
+                      >
+                        {item.title || `主题 #${item.id}`}
+                      </Text>
+                      <Text
+                        modifiers={[
+                          font({ textStyle: 'caption' }),
+                          foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+                        ]}
+                      >
+                        {`#${item.id} · 隐藏于 ${formatDate(Math.floor(item.hiddenAt / 1000))}`}
+                      </Text>
+                    </VStack>
+                    <Spacer />
+                    <Button label="恢复" onPress={() => void handleUnhideTopic(item.id)} />
+                  </HStack>
+                  <SwipeActions.Actions edge="trailing">
+                    <Button label="恢复显示" onPress={() => void handleUnhideTopic(item.id)} />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              ))}
+            </Section>
+          ) : null}
 
-            {hiddenReplyIds.length > 0 ? (
-              <Section title="已隐藏回复">
+          {hiddenReplyIds.length > 0 ? (
+            <Section title="已隐藏回复">
+              <HStack spacing={12}>
+                <SettingsIcon
+                  systemName="bubble.left.and.exclamationmark.bubble.right.fill"
+                  color="gray"
+                />
+                <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
+                  {`已隐藏 ${hiddenReplyIds.length} 条已举报回复`}
+                </Text>
+                <Spacer />
+              </HStack>
+            </Section>
+          ) : null}
+
+          {hasAny ? (
+            <Section>
+              <Button role="destructive" onPress={handleClearAll}>
                 <HStack spacing={12}>
-                  <SettingsIcon systemName="bubble.left.and.exclamationmark.bubble.right.fill" color="gray" />
-                  <Text
-                    modifiers={[
-                      foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                    ]}
-                  >
-                    {`已隐藏 ${hiddenReplyIds.length} 条已举报回复`}
-                  </Text>
+                  <SettingsIcon systemName="trash.fill" color="red" />
+                  <Text modifiers={[foregroundStyle('#FF3B30')]}>清空全部屏蔽记录</Text>
                   <Spacer />
                 </HStack>
-              </Section>
-            ) : null}
-
-            {hasAny ? (
-              <Section>
-                <Button role="destructive" onPress={handleClearAll}>
-                  <HStack spacing={12}>
-                    <SettingsIcon systemName="trash.fill" color="red" />
-                    <Text modifiers={[foregroundStyle('#FF3B30')]}>清空全部屏蔽记录</Text>
-                    <Spacer />
-                  </HStack>
-                </Button>
-              </Section>
-            ) : null}
-          </Form>
+              </Button>
+            </Section>
+          ) : null}
+        </Form>
       </Host>
     </SafeScreen>
   );

@@ -76,9 +76,7 @@ describe('stardustMarker', () => {
 
   it('computes post pagination URL accurately for OP and reply floors', () => {
     expect(buildStardustTopicPostUrl(1142882, 0)).toBe('https://www.nodeseek.com/post-1142882-1');
-    expect(buildStardustTopicPostUrl(1142882, 1)).toBe(
-      'https://www.nodeseek.com/post-1142882-1#1',
-    );
+    expect(buildStardustTopicPostUrl(1142882, 1)).toBe('https://www.nodeseek.com/post-1142882-1#1');
     expect(buildStardustTopicPostUrl(1142882, 10)).toBe(
       'https://www.nodeseek.com/post-1142882-1#10',
     );

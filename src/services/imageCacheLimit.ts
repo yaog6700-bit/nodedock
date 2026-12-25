@@ -90,11 +90,11 @@ let running = false;
 /** 按当前设置执行一次清理，返回释放的字节数。 */
 export async function enforceImageCacheLimit(): Promise<number> {
   if (Platform.OS !== 'ios' || running) return 0;
-  await loadDevicePrefs();
-  const limitMB = getDevicePrefs().imageCacheLimitMB;
-  if (limitMB <= 0) return 0;
   running = true;
   try {
+    await loadDevicePrefs();
+    const limitMB = getDevicePrefs().imageCacheLimitMB;
+    if (limitMB <= 0) return 0;
     const plan = planCacheEviction(collectImageCacheFiles(), limitMB * 1024 * 1024);
     if (plan.toDelete.length === 0) return 0;
     let freed = 0;

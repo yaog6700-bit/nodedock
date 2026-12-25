@@ -63,7 +63,11 @@ export function preserveVersionedAvatarUrl(
   const vMatch = normalizedPrev.match(/[?&]v=(\d+)/);
   if (!vMatch) return observedAvatar;
   const stamp = Number(vMatch[1]);
-  if (Number.isFinite(stamp) && stamp > 1_000_000_000_000 && nowMs - stamp >= LOCAL_AVATAR_PROTECTION_MS) {
+  if (
+    Number.isFinite(stamp) &&
+    stamp > 1_000_000_000_000 &&
+    nowMs - stamp >= LOCAL_AVATAR_PROTECTION_MS
+  ) {
     return observedAvatar;
   }
 

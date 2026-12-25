@@ -176,9 +176,7 @@ export function AppearanceSection({
                 accessibilityState={{ selected: active }}
                 style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
               >
-                <View
-                  style={[styles.accentRing, { borderColor: active ? swatch : 'transparent' }]}
-                >
+                <View style={[styles.accentRing, { borderColor: active ? swatch : 'transparent' }]}>
                   <View style={[styles.accentCircle, { backgroundColor: swatch }]}>
                     {active ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
                   </View>

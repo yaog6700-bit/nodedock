@@ -95,11 +95,7 @@ function CategoryChipItem({
     >
       <Animated.View
         pointerEvents="none"
-        style={[
-          styles.chipActiveFill,
-          { backgroundColor: activeFillBg },
-          activeOverlayStyle,
-        ]}
+        style={[styles.chipActiveFill, { backgroundColor: activeFillBg }, activeOverlayStyle]}
       />
 
       <View style={styles.chipContentRow}>
@@ -169,20 +165,10 @@ export function CategoryChipTabBar({
 
   // 默认强调色下使用纯正 iOS 邮件 App 高对比深墨/亮白实心胶囊；自定义主题色时跟随用户所选强调色
   const useCustomAccent = accentColor !== 'default';
-  const activeFillBg = useCustomAccent
-    ? colors.brand
-    : colors.isDark
-      ? '#F2F2F7'
-      : '#1C1C1E';
-  const activeTextColor = useCustomAccent
-    ? '#FFFFFF'
-    : colors.isDark
-      ? '#1C1C1E'
-      : '#FFFFFF';
+  const activeFillBg = useCustomAccent ? colors.brand : colors.isDark ? '#F2F2F7' : '#1C1C1E';
+  const activeTextColor = useCustomAccent ? '#FFFFFF' : colors.isDark ? '#1C1C1E' : '#FFFFFF';
 
-  const inactiveFillBg = colors.isDark
-    ? 'rgba(255, 255, 255, 0.075)'
-    : 'rgba(118, 118, 128, 0.10)';
+  const inactiveFillBg = colors.isDark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(118, 118, 128, 0.10)';
   const inactiveBorderColor = colors.isDark
     ? 'rgba(255, 255, 255, 0.10)'
     : 'rgba(60, 60, 67, 0.07)';

@@ -21,7 +21,6 @@ import {
   web,
   type CreateTopicParams,
   type MemberActionState,
-  type SearchSortMode,
   type SigninInfo,
   type SigninParams,
   type SigninResult,
@@ -321,12 +320,8 @@ export const notifications = {
 } as const;
 
 export const search = {
-  topics(
-    query: string,
-    page = 1,
-    sort: SearchSortMode = 'sumup',
-  ): Promise<PaginatedResult<TopicSummary>> {
-    return web.search.topics(query, page, sort);
+  topics(query: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
+    return web.search.topics(query, page);
   },
 } as const;
 

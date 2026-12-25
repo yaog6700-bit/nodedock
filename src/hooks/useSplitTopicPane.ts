@@ -22,6 +22,8 @@ import {
 export interface OpenTopicOptions {
   /** 打开后定位到的楼层。 */
   floor?: number | null;
+  /** 强制清理该帖的页面缓存与旧楼层缓存（如从消息提醒点进刚产生新回复的帖子）。 */
+  forceRefresh?: boolean;
 }
 
 /**
@@ -74,7 +76,7 @@ export function useSplitTopicPane(owner: string) {
   const openTopic = useCallback(
     (topic: TopicSummary | number, options?: OpenTopicOptions) => {
       if (isHydrated) {
-        prefetchTopic(client, topic, { isAuthenticated, accountKey });
+        prefetchTopic(client, topic, { isAuthenticated, accountKey }, options);
       }
       const next: SplitSelection = {
         topicId: typeof topic === 'number' ? topic : topic.id,

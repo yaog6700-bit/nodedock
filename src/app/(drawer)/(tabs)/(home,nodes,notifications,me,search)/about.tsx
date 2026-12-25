@@ -28,7 +28,7 @@ export default function AboutScreen() {
 
 function LegacyAboutScreen() {
   const { colors } = useAppTheme();
-  const appVersion = Constants.expoConfig?.version ?? '1.0.6';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.8';
   const updateLabel = getCurrentUpdateLabel();
   const currentAppIcon = getCurrentAppIconAsset();
 
@@ -54,7 +54,9 @@ function LegacyAboutScreen() {
           </Text>
         </View>
 
-        <Text style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}>
+        <Text
+          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
+        >
           鸣谢
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card, paddingVertical: 4 }]}>

@@ -1,6 +1,11 @@
 import { Platform } from 'react-native';
 
-import { syncTabBarScrollView } from '../../modules/tab-bar-scroll-sync';
+import {
+  nativeScrollActiveTabToTop,
+  syncTabBarScrollView,
+} from '../../modules/tab-bar-scroll-sync';
+
+export { nativeScrollActiveTabToTop };
 
 export interface NodesListScrollMountedState {
   isNodesLoading: boolean;

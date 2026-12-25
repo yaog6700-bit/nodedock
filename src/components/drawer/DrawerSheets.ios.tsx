@@ -29,11 +29,15 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { AvatarImage } from '@/components/AvatarImage';
-import { SettingsIcon, SettingsIconTitle, SettingsLinkRow } from '@/components/settings/SettingsRows';
+import {
+  SettingsIcon,
+  SettingsIconTitle,
+  SettingsLinkRow,
+} from '@/components/settings/SettingsRows';
 import type { ThemeMode, ViewMode } from '@/theme/ThemeProvider';
 import {
   ACCENT_COLOR_PRESETS,
@@ -58,6 +62,24 @@ export interface DrawerAccountSheetProps {
   onLogout: () => void;
 }
 
+function useDelayedSheetMount(visible: boolean, unmountDelayMs = 380): boolean {
+  const [mounted, setMounted] = useState(visible);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    const timer = setTimeout(() => {
+      setMounted(false);
+    }, unmountDelayMs);
+    return () => clearTimeout(timer);
+  }, [mounted, unmountDelayMs, visible]);
+
+  return visible || mounted;
+}
+
 export function DrawerAccountSheet({
   visible,
   colors,
@@ -72,6 +94,11 @@ export function DrawerAccountSheet({
   onSwitchAccount,
   onLogout,
 }: DrawerAccountSheetProps) {
+  const shouldMount = useDelayedSheetMount(visible);
+  if (!shouldMount) {
+    return null;
+  }
+
   return (
     <Host style={styles.sheetHost} colorScheme={colors.isDark ? 'dark' : 'light'}>
       <BottomSheet
@@ -89,10 +116,7 @@ export function DrawerAccountSheet({
         >
           <Toolbar>
             <Form
-              modifiers={[
-                navigationTitle('账号管理'),
-                navigationBarTitleDisplayMode('inline'),
-              ]}
+              modifiers={[navigationTitle('账号管理'), navigationBarTitleDisplayMode('inline')]}
             >
               {isAuthenticated ? (
                 <Section>
@@ -224,6 +248,11 @@ export function DrawerAppearanceSheet({
   onSelectThemeMode,
   onSelectAccentColor,
 }: DrawerAppearanceSheetProps) {
+  const shouldMount = useDelayedSheetMount(visible);
+  if (!shouldMount) {
+    return null;
+  }
+
   return (
     <Host style={styles.sheetHost} colorScheme={colors.isDark ? 'dark' : 'light'}>
       <BottomSheet
@@ -311,9 +340,7 @@ export function DrawerAppearanceSheet({
                       <HStack spacing={12}>
                         <Image systemName="circle.fill" size={18} color={swatchHex} />
                         <Text
-                          modifiers={[
-                            foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                          ]}
+                          modifiers={[foregroundStyle({ type: 'hierarchical', style: 'primary' })]}
                         >
                           {preset.label}
                         </Text>

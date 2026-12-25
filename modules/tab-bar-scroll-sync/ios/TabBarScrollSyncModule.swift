@@ -23,6 +23,36 @@ public class TabBarScrollSyncModule: Module {
         Self.syncActiveScrollViewOnMain(forceRebind: true)
       }
     }
+
+    Function("scrollActiveScrollViewToTop") {
+      DispatchQueue.main.async {
+        Self.scrollActiveScrollViewToTopOnMain()
+      }
+    }
+  }
+
+  @MainActor
+  private static func scrollActiveScrollViewToTopOnMain() {
+    guard let (window, tabBarController) = findActiveAppTabBarController(),
+          let selectedVC = selectedTabViewController(in: tabBarController) else {
+      return
+    }
+    let navVC = findNavigationController(from: selectedVC)
+    if let navVC, navVC.viewControllers.count > 1 {
+      return
+    }
+    let activeScreenVC = navVC?.topViewController ?? selectedVC
+    guard let rootView = activeScreenVC.view,
+          let targetScrollView = findPrimaryVerticalScrollView(in: rootView, window: window) else {
+      return
+    }
+    let minOffsetY = -targetScrollView.adjustedContentInset.top
+    if targetScrollView.contentOffset.y > minOffsetY + 1.0 {
+      targetScrollView.setContentOffset(
+        CGPoint(x: targetScrollView.contentOffset.x, y: minOffsetY),
+        animated: true
+      )
+    }
   }
 
   @MainActor

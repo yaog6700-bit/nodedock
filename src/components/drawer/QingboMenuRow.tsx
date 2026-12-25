@@ -23,10 +23,7 @@ export function QingboMenuRow({ icon, title, badge, onPress }: QingboMenuRowProp
         void Haptics.selectionAsync();
         onPress();
       }}
-      style={({ pressed }) => [
-        styles.xMenuRow,
-        pressed && { backgroundColor: colors.surface2 },
-      ]}
+      style={({ pressed }) => [styles.xMenuRow, pressed && { backgroundColor: colors.surface2 }]}
     >
       <View style={styles.xMenuIconBox}>
         <Ionicons name={icon} size={22} color={colors.textPrimary} />

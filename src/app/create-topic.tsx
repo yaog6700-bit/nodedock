@@ -18,12 +18,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  ENABLE_IMAGE_UPLOAD,
-  useAllNodes,
-  useCreateTopic,
-  NodeSeekApiError,
-} from '@/api';
+import { ENABLE_IMAGE_UPLOAD, useAllNodes, useCreateTopic, NodeSeekApiError } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
 import { LinkInsertModal } from '@/components/LinkInsertModal';
@@ -50,6 +45,7 @@ import {
   applySmartNewline,
   insertAtSelection,
   insertCodeBlock,
+  insertHorizontalRule,
   insertLink,
   toggleHeading,
   toggleLinePrefix,
@@ -154,7 +150,9 @@ export default function CreateTopicScreen() {
         const node =
           initialNodeParam ??
           QUICK_NODES.find((item) => item.name === draft.nodeName) ??
-          (draft.nodeName ? { name: draft.nodeName, title: draft.nodeTitle || draft.nodeName } : null);
+          (draft.nodeName
+            ? { name: draft.nodeName, title: draft.nodeTitle || draft.nodeName }
+            : null);
         if (node) setSelectedNode(node);
         setSyntax(draft.syntax);
         toastSuccess('已恢复上次未发布的草稿', { iosIcon: 'doc.text.fill' });
@@ -324,6 +322,9 @@ export default function CreateTopicScreen() {
           break;
         case 'quote':
           mutation = toggleLinePrefix(current, sel, '> ');
+          break;
+        case 'divider':
+          mutation = insertHorizontalRule(current, sel);
           break;
         case 'unordered-list':
           mutation = toggleLinePrefix(current, sel, '- ');
@@ -854,7 +855,9 @@ export default function CreateTopicScreen() {
           initialLabel={linkInitialLabel}
           onClose={() => setLinkModalOpen(false)}
           onConfirm={(label, url) => {
-            commitBodyMutation(insertLink(contentRef.current, bodySelectionRef.current, label, url));
+            commitBodyMutation(
+              insertLink(contentRef.current, bodySelectionRef.current, label, url),
+            );
           }}
         />
       </KeyboardAvoidingView>

@@ -229,6 +229,34 @@ export function insertCodeBlock(
   };
 }
 
+export function insertHorizontalRule(
+  text: string,
+  rawSelection: EditorSelection | null | undefined,
+): EditorMutation {
+  const { start, end } = clampSelection(text, rawSelection);
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+
+  // 确保前文非空时在 `---` 前留出空行，避免上一行文字被 Markdown 识别为 Setext H2 二级标题
+  const leadingNewline =
+    before.length === 0 || before === '\n' || before.endsWith('\n\n')
+      ? ''
+      : before.endsWith('\n')
+        ? '\n'
+        : '\n\n';
+
+  const trailingNewline = after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+
+  const snippet = `${leadingNewline}---${trailingNewline}`;
+  const nextText = `${before}${snippet}${after}`;
+  const cursor = start + snippet.length;
+
+  return {
+    text: nextText,
+    selection: { start: cursor, end: cursor },
+  };
+}
+
 export function insertLink(
   text: string,
   rawSelection: EditorSelection | null | undefined,

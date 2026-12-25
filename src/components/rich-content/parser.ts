@@ -4,6 +4,7 @@ import {
   replaceNodeSeekStickerTokens,
   stripHtml,
 } from '@/api';
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import { registerAnsiTerminalBlock } from '@/utils/ansiTerminal';
 import { isNodeSeekStickerUrl } from '@/utils/nodeseekImage';
 
@@ -27,8 +28,8 @@ const PREPROCESS_REGEX = new RegExp(
   [
     '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
     '(<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*<\\/a>)',
+    '(<a\\b[^>]*>[\\s\\S]*?<\\/a>)',
     '(<img\\b[^>]*>)',
-    '(<a\\b[^>]*>(?:(?!<img\\b)[\\s\\S])*?<\\/a>)',
     '(<\\/?[a-zA-Z][a-zA-Z0-9-]*(?:\\s+[^<>\\n]*)?\\/?>)',
     `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
     `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
@@ -178,7 +179,9 @@ function isLikelyInlineEmoji(url: string): boolean {
 
 function isRedundantImageLink(imgUrl: string, linkUrl: string): boolean {
   if (!linkUrl) return true;
-  if (linkUrl === imgUrl) return true;
+  if (linkUrl === imgUrl || upgradeInsecureImageUrl(linkUrl) === upgradeInsecureImageUrl(imgUrl)) {
+    return true;
+  }
   if (isImageUrl(linkUrl)) return true;
 
   try {
@@ -246,12 +249,21 @@ function parseMarkdownDestination(rawDest: string): string {
   return /^https?:\/\//i.test(resolved) ? resolved : '';
 }
 
+function sanitizeMarkdownImageUrl(url: string): string {
+  return upgradeInsecureImageUrl(url)
+    .replace(/ /g, '%20')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
 function formatMarkdownImage(alt: string, url: string): string {
   const safeAlt = alt
     .replace(/[\r\n]+/g, ' ')
     .replace(/[[\]]/g, '')
     .trim();
-  return `![${safeAlt}](${url})`;
+  return `![${safeAlt}](${sanitizeMarkdownImageUrl(url)})`;
 }
 
 function extractHtmlAttr(tag: string, attrName: string): string {
@@ -345,6 +357,34 @@ function convertHtmlLinkedImgTag(tag: string): string {
 function convertHtmlAnchorTag(tag: string, innerHtml: string): string | null {
   const href = resolveUrl(extractHtmlAttr(tag, 'href'));
   if (!href || !isValidAutolinkUrl(href)) return null;
+
+  if (/<img\b/i.test(innerHtml)) {
+    const safeHref = sanitizeAutolinkUrl(href);
+    const parts: string[] = [];
+    let lastIndex = 0;
+    const imgRegex = /<img\b[^>]*>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = imgRegex.exec(innerHtml)) !== null) {
+      const textChunk = stripHtml(innerHtml.slice(lastIndex, match.index)).trim();
+      if (textChunk) {
+        parts.push(formatMarkdownLink(textChunk, href));
+      }
+      const mdImg = convertHtmlImgTag(match[0]);
+      if (mdImg) {
+        const imgSrc = extractPreferredImgSrc(match[0]);
+        parts.push(isRedundantImageLink(imgSrc, href) ? mdImg : `[${mdImg}](<${safeHref}>)`);
+      }
+      lastIndex = match.index + match[0].length;
+    }
+    const tailText = stripHtml(innerHtml.slice(lastIndex)).trim();
+    if (tailText) {
+      parts.push(formatMarkdownLink(tailText, href));
+    }
+    if (parts.length > 0) {
+      return parts.join(' ');
+    }
+  }
+
   const label = stripHtml(innerHtml).trim();
   return formatMarkdownLink(label, href);
 }
@@ -478,15 +518,29 @@ function convertHtmlTableToMarkdown(tableHtml: string): string {
     let m: RegExpExecArray | null;
     while ((m = cellRegex.exec(rowHtml)) !== null) {
       if (m[1].toLowerCase() === 'th') isHeader = true;
+      const cellTokens: string[] = [];
+      const stashCell = (md: string): string => {
+        if (!md) return '';
+        const idx = cellTokens.length;
+        cellTokens.push(md);
+        return `\u0000CELL_MD_${idx}\u0000`;
+      };
       const cellInner = m[2]
         .replace(/<br\s*\/?>/gi, ' / ')
-        .replace(HTML_LINKED_IMG_TAG_REGEX, (t) => convertHtmlLinkedImgTag(t))
-        .replace(HTML_IMG_TAG_REGEX, (t) => convertHtmlImgTag(t))
-        .replace(HTML_ANCHOR_TAG_REGEX, (t, inner: string) => convertHtmlAnchorTag(t, inner) ?? inner);
-      const cellText = stripHtml(cellInner)
-        .replace(/\s+/g, ' ')
-        .replace(/\|/g, '\\|')
-        .trim();
+        .replace(HTML_LINKED_IMG_TAG_REGEX, (t) => stashCell(convertHtmlLinkedImgTag(t)))
+        .replace(HTML_ANCHOR_TAG_REGEX, (t, inner: string) => {
+          const converted = convertHtmlAnchorTag(t, inner);
+          return converted ? stashCell(converted) : inner;
+        })
+        .replace(HTML_IMG_TAG_REGEX, (t) => stashCell(convertHtmlImgTag(t)));
+      let cellText = stripHtml(cellInner);
+      for (let pass = 0; pass < 6 && /\u0000CELL_MD_\d+\u0000/.test(cellText); pass += 1) {
+        cellText = cellText.replace(
+          /\u0000CELL_MD_(\d+)\u0000/g,
+          (_, idx: string) => cellTokens[Number(idx)] ?? '',
+        );
+      }
+      cellText = cellText.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
       cells.push(cellText || ' ');
     }
     if (cells.length > 0) {
@@ -532,7 +586,12 @@ export function htmlToMarkdown(html: string): string {
             /<span\b[^>]*\bdata-ansicode=["'](\d+)["'][^>]*>\s*<\/span>/gi,
             (_sp, numStr: string) => {
               const cp = Number(numStr);
-              return Number.isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : '';
+              return Number.isSafeInteger(cp) &&
+                cp > 0 &&
+                cp <= 0x10ffff &&
+                (cp < 0xd800 || cp > 0xdfff)
+                ? String.fromCodePoint(cp)
+                : '';
             },
           )
         : preInner;
@@ -587,11 +646,11 @@ export function htmlToMarkdown(html: string): string {
   // 6. Media & anchors
   working = working
     .replace(HTML_LINKED_IMG_TAG_REGEX, (tag) => stash(convertHtmlLinkedImgTag(tag)))
-    .replace(HTML_IMG_TAG_REGEX, (tag) => stash(convertHtmlImgTag(tag)))
     .replace(HTML_ANCHOR_TAG_REGEX, (tag, inner: string) => {
       const converted = convertHtmlAnchorTag(tag, inner);
       return converted ? stash(converted) : inner;
     })
+    .replace(HTML_IMG_TAG_REGEX, (tag) => stash(convertHtmlImgTag(tag)))
     // 7. Inline code
     .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => {
       const text = decodeHtmlEntities(inner.replace(/<[^>]+>/g, '')).replace(/\r?\n/g, ' ');
@@ -634,9 +693,14 @@ export function htmlToMarkdown(html: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|section|article|header|footer)>/gi, '\n\n');
 
-  const stripped = decodeHtmlEntities(working.replace(/<[^>]+>/g, ''));
+  let stripped = decodeHtmlEntities(working.replace(/<[^>]+>/g, ''));
+  for (let pass = 0; pass < 8 && /\u0000MD_TOKEN_\d+\u0000/.test(stripped); pass += 1) {
+    stripped = stripped.replace(
+      /\u0000MD_TOKEN_(\d+)\u0000/g,
+      (_, idx: string) => tokens[Number(idx)] ?? '',
+    );
+  }
   return stripped
-    .replace(/\u0000MD_TOKEN_(\d+)\u0000/g, (_, idx: string) => tokens[Number(idx)] ?? '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -649,7 +713,7 @@ function extractHtmlImageUris(html: string): string[] {
 
   let match: RegExpExecArray | null;
   while ((match = HTML_IMG_TAG_REGEX.exec(html)) !== null) {
-    const resolved = extractPreferredImgSrc(match[0]);
+    const resolved = upgradeInsecureImageUrl(extractPreferredImgSrc(match[0]));
     if (resolved && /^https?:\/\//i.test(resolved) && !seen.has(resolved)) {
       seen.add(resolved);
       uris.push(resolved);
@@ -660,6 +724,8 @@ function extractHtmlImageUris(html: string): string[] {
 
 function sourceContainsImageUri(source: string, uri: string): boolean {
   if (source.includes(uri)) return true;
+  const sanitized = sanitizeMarkdownImageUrl(uri);
+  if (sanitized !== uri && source.includes(sanitized)) return true;
   const protocolRelative = uri.replace(/^https:/i, '');
   if (protocolRelative !== uri && source.includes(protocolRelative)) return true;
   if (uri.includes('&') && source.includes(uri.replace(/&/g, '&amp;'))) return true;
@@ -919,14 +985,11 @@ function normalizeInlineHtmlAndCodeReports(source: string): string {
     },
   );
 
-  const masked = withAnsiImages.replace(
-    /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`/g,
-    (codeChunk) => {
-      const idx = codeSegments.length;
-      codeSegments.push(codeChunk);
-      return `\u0000CODE_SEG_${idx}\u0000`;
-    },
-  );
+  const masked = withAnsiImages.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`/g, (codeChunk) => {
+    const idx = codeSegments.length;
+    codeSegments.push(codeChunk);
+    return `\u0000CODE_SEG_${idx}\u0000`;
+  });
 
   // Normalize raw HTML tags frequently written directly inside NodeSeek Markdown posts
   const normalized = masked
@@ -972,7 +1035,7 @@ export function reconcileRichContentSource(
     } else if (renderedImages.length > 0) {
       const missingImages = renderedImages.filter((uri) => !sourceContainsImageUri(source, uri));
       if (missingImages.length > 0) {
-        source = `${source}\n\n${missingImages.map((uri) => `![](${uri})`).join('\n\n')}`;
+        source = `${source}\n\n${missingImages.map((uri) => formatMarkdownImage('', uri)).join('\n\n')}`;
       }
     }
   }
@@ -1007,8 +1070,8 @@ export function prepareMarkdownSource(
       fullMatch,
       codeSegment?: string,
       htmlLinkedImg?: string,
-      htmlImg?: string,
       htmlAnchor?: string,
+      htmlImg?: string,
       htmlTag?: string,
       linkedMdImg?: string,
       mdImg?: string,
@@ -1060,8 +1123,9 @@ export function prepareMarkdownSource(
 
       if (bareUrl) {
         const { url, trailing } = stripTrailingPunct(bareUrl);
-        if (isImageUrl(url) || renderedImageSet.has(url)) {
-          return `![](${url})${trailing}`;
+        const upgradedUrl = upgradeInsecureImageUrl(url);
+        if (isImageUrl(url) || renderedImageSet.has(upgradedUrl)) {
+          return `${formatMarkdownImage('', upgradedUrl)}${trailing}`;
         }
         if (isValidAutolinkUrl(url)) {
           return `<${sanitizeAutolinkUrl(url)}>${trailing}`;

@@ -21,6 +21,7 @@ export const palette = {
   dividerLight: '#EDEFF1',
   textPrimaryLight: '#1A1A1B',
   textSecondaryLight: '#7C7C7C',
+  textVisitedLight: '#8E8E93',
   textTertiaryLight: '#AFAFAF',
   iconInactiveLight: '#878A8C',
 
@@ -31,6 +32,7 @@ export const palette = {
   dividerDark: '#343536',
   textPrimaryDark: '#D7DADC',
   textSecondaryDark: '#818384',
+  textVisitedDark: '#75777A',
   textTertiaryDark: '#57595B',
   iconInactiveDark: '#818384',
 } as const;
@@ -50,6 +52,7 @@ export interface AppColors {
   divider: string;
   textPrimary: string;
   textSecondary: string;
+  textVisited: string;
   textTertiary: string;
   iconInactive: string;
   tabBarBg: string;
@@ -71,6 +74,7 @@ export const lightColors: AppColors = {
   divider: palette.dividerLight,
   textPrimary: palette.textPrimaryLight,
   textSecondary: palette.textSecondaryLight,
+  textVisited: palette.textVisitedLight,
   textTertiary: palette.textTertiaryLight,
   iconInactive: palette.iconInactiveLight,
   tabBarBg: palette.cardLight,
@@ -92,6 +96,7 @@ export const darkColors: AppColors = {
   divider: palette.dividerDark,
   textPrimary: palette.textPrimaryDark,
   textSecondary: palette.textSecondaryDark,
+  textVisited: palette.textVisitedDark,
   textTertiary: palette.textTertiaryDark,
   iconInactive: palette.iconInactiveDark,
   tabBarBg: palette.canvasDark,

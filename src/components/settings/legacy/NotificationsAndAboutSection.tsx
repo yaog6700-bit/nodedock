@@ -60,11 +60,7 @@ export function NotificationsAndAboutSection({
         <>
           {/* Notifications */}
           <Text
-            style={[
-              typography.sectionHeader,
-              styles.sectionTitle,
-              { color: colors.textSecondary },
-            ]}
+            style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
           >
             消息通知
           </Text>
@@ -91,9 +87,7 @@ export function NotificationsAndAboutSection({
                 <View style={styles.actionRow}>
                   <Ionicons name="moon-outline" size={18} color={colors.textSecondary} />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={[typography.body, { color: colors.textPrimary }]}>
-                      免打扰时段
-                    </Text>
+                    <Text style={[typography.body, { color: colors.textPrimary }]}>免打扰时段</Text>
                     <Text style={[typography.metadata, { color: colors.textTertiary }]}>
                       {!quietHours.enabled
                         ? '开启后在指定时段内静音不弹窗'
@@ -277,9 +271,7 @@ export function NotificationsAndAboutSection({
           style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name="chatbox-ellipses-outline" size={18} color={colors.textSecondary} />
-          <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
-            反馈与支持
-          </Text>
+          <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>反馈与支持</Text>
           <Text style={[typography.metadata, { color: colors.textSecondary }]}>GitHub Issues</Text>
           <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
         </Pressable>
@@ -320,7 +312,9 @@ export function NotificationsAndAboutSection({
       </View>
 
       <Text style={[typography.metadata, styles.disclaimerText, { color: colors.textTertiary }]}>
-        联系 {SUPPORT_EMAIL}。开发者会在 24 小时内移除违规内容，并处理发布该内容的用户。NodeDock 是独立的非官方第三方 NodeSeek 社区客户端，与 NodeSeek 官方无隶属关系；基于开源项目 lusfern/v2pal (MIT) 构建与致谢。
+        联系 {SUPPORT_EMAIL}。开发者会在 24 小时内移除违规内容，并处理发布该内容的用户。NodeDock
+        是独立的非官方第三方 NodeSeek 社区客户端，与 NodeSeek 官方无隶属关系；基于开源项目
+        lusfern/v2pal (MIT) 构建与致谢。
       </Text>
 
       <Pressable

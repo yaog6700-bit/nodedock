@@ -34,6 +34,7 @@ import {
   type NodeSummary,
 } from '@/api';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { useDuo } from '@/hooks/useDuo';
 import { resolveDefaultTabKey, useHomeTabs } from '@/store/HomeTabsProvider';
 import {
@@ -263,8 +264,7 @@ function DraggableTabRow({
           style={({ pressed }) => [
             styles.sortPill,
             {
-              backgroundColor:
-                nodeSortMode === 'postTime' ? `${colors.brand}18` : colors.surface2,
+              backgroundColor: nodeSortMode === 'postTime' ? `${colors.brand}18` : colors.surface2,
               borderColor: nodeSortMode === 'postTime' ? `${colors.brand}45` : colors.divider,
               opacity: pressed ? 0.65 : 1,
             },
@@ -494,7 +494,7 @@ export default function EditTabsScreen() {
       style={[styles.root, { backgroundColor: colors.canvas }]}
       behavior={Platform.OS === 'android' ? 'height' : undefined}
     >
-      <Stack.Screen options={{ title: '编辑首页标签' }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions('编辑首页标签', colors.isDark)} />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button onPress={() => router.back()}>取消</Stack.Toolbar.Button>
       </Stack.Toolbar>
@@ -507,6 +507,7 @@ export default function EditTabsScreen() {
       <ScrollView
         ref={scrollViewRef}
         style={styles.scroll}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[
           styles.content,
           { paddingBottom: Math.max(insets.bottom, spacing.xl) + 48 },
@@ -544,8 +545,7 @@ export default function EditTabsScreen() {
         >
           {draftTabs.map((tab) => {
             const isPinned = tab.key === LATEST_FEED_TAB.key;
-            const canToggleSort =
-              tab.type === 'node' && supportsNodeSortToggle(tab.nodeName);
+            const canToggleSort = tab.type === 'node' && supportsNodeSortToggle(tab.nodeName);
             return (
               <DraggableTabRow
                 key={tab.key}

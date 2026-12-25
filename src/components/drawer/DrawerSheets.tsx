@@ -41,12 +41,7 @@ export function DrawerAccountSheet({
   onLogout,
 }: DrawerAccountSheetProps) {
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
@@ -174,12 +169,7 @@ export function DrawerAppearanceSheet({
   onSelectAccentColor,
 }: DrawerAppearanceSheetProps) {
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
@@ -246,10 +236,7 @@ export function DrawerAppearanceSheet({
                     void Haptics.selectionAsync();
                     onSelectThemeMode(opt.key);
                   }}
-                  style={({ pressed }) => [
-                    styles.appearanceRow,
-                    pressed && { opacity: 0.7 },
-                  ]}
+                  style={({ pressed }) => [styles.appearanceRow, pressed && { opacity: 0.7 }]}
                 >
                   <Text style={[styles.appearanceRowLabel, { color: colors.textPrimary }]}>
                     {opt.label}

@@ -1,15 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import React, { useMemo, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { NodeSummary } from '@/api';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -101,9 +93,7 @@ export function NodePickerSheet({
                 ]}
               >
                 <View style={styles.flex}>
-                  <Text
-                    style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
-                  >
+                  <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
                     {node.title || node.name}
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textTertiary }]}>

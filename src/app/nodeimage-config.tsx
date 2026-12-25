@@ -256,10 +256,7 @@ function LegacyNodeImageConfigScreen() {
 
     if (canPresentNativeNodeImageAuth()) {
       try {
-        const extractedKey = await presentNativeNodeImageAuth(
-          WEB_USER_AGENT,
-          webSession?.cookie,
-        );
+        const extractedKey = await presentNativeNodeImageAuth(WEB_USER_AGENT, webSession?.cookie);
         if (extractedKey && extractedKey.trim()) {
           await completeWithExtractedKey(extractedKey);
         }
@@ -457,7 +454,8 @@ function LegacyNodeImageConfigScreen() {
           ) : null}
 
           <Text style={[typography.metadata, { color: colors.textSecondary, lineHeight: 19 }]}>
-            API Key 仅加密保存在你的设备钥匙串中。发帖或回复选图时将直传 api.nodeimage.com 并自动生成 Markdown 图片语法插入输入框。
+            API Key 仅加密保存在你的设备钥匙串中。发帖或回复选图时将直传 api.nodeimage.com
+            并自动生成 Markdown 图片语法插入输入框。
           </Text>
 
           <View style={styles.buttonRow}>
@@ -564,9 +562,7 @@ function LegacyNodeImageConfigScreen() {
               <Text style={[typography.body, { color: colors.brand }]}>取消</Text>
             </Pressable>
 
-            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-              授权 NodeImage
-            </Text>
+            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>授权 NodeImage</Text>
 
             <Pressable
               hitSlop={10}

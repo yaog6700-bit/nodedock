@@ -296,16 +296,19 @@ export function TopicComposerBar({
     });
   }, []);
 
-  const updateDraftText = useCallback((nextText: string, addedUsernames: readonly string[] = []) => {
-    setDraftState((prev) => {
-      const merged = mergeMentionUsernames(prev.usernames, addedUsernames);
-      const remaining = pruneMentionUsernames(nextText, merged);
-      return {
-        text: nextText,
-        usernames: remaining,
-      };
-    });
-  }, []);
+  const updateDraftText = useCallback(
+    (nextText: string, addedUsernames: readonly string[] = []) => {
+      setDraftState((prev) => {
+        const merged = mergeMentionUsernames(prev.usernames, addedUsernames);
+        const remaining = pruneMentionUsernames(nextText, merged);
+        return {
+          text: nextText,
+          usernames: remaining,
+        };
+      });
+    },
+    [],
+  );
 
   useImperativeHandle(
     ref,
@@ -367,19 +370,16 @@ export function TopicComposerBar({
     onUploaded: handleReplyImageUploaded,
   });
 
-  const handleInsertSticker = useCallback(
-    (item: NodeSeekStickerItem) => {
-      setDraftState((prev) => {
-        const next = insertNodeSeekStickerToken(prev.text, item.token, replySelectionRef.current);
-        replySelectionRef.current = { start: next.caretOffset, end: next.caretOffset };
-        return {
-          text: next.text,
-          usernames: pruneMentionUsernames(next.text, prev.usernames),
-        };
-      });
-    },
-    [],
-  );
+  const handleInsertSticker = useCallback((item: NodeSeekStickerItem) => {
+    setDraftState((prev) => {
+      const next = insertNodeSeekStickerToken(prev.text, item.token, replySelectionRef.current);
+      replySelectionRef.current = { start: next.caretOffset, end: next.caretOffset };
+      return {
+        text: next.text,
+        usernames: pruneMentionUsernames(next.text, prev.usernames),
+      };
+    });
+  }, []);
 
   const handleToggleStickerPanel = useCallback(() => {
     void Haptics.selectionAsync();
@@ -472,11 +472,7 @@ export function TopicComposerBar({
 
   const handleConfirmMentions = useCallback(
     (usernames: readonly string[]) => {
-      const result = insertMentionsIntoText(
-        draftState.text,
-        usernames,
-        replySelectionRef.current,
-      );
+      const result = insertMentionsIntoText(draftState.text, usernames, replySelectionRef.current);
       if (result.inserted) {
         updateDraftText(result.text, usernames);
         placeCursor(result.cursor);
@@ -591,10 +587,7 @@ export function TopicComposerBar({
     if (replyBarExpanded) {
       collapsedIconOpacity.value = withTiming(0, { duration: 100 });
       expandedContentOpacity.value = withDelay(130, withTiming(1, { duration: 210 }));
-      expandedContentShift.value = withDelay(
-        115,
-        withSpring(0, { damping: 20, stiffness: 240 }),
-      );
+      expandedContentShift.value = withDelay(115, withSpring(0, { damping: 20, stiffness: 240 }));
     } else {
       expandedContentOpacity.value = withTiming(0, { duration: 95 });
       expandedContentShift.value = withTiming(-4, { duration: 110 });
@@ -1050,10 +1043,7 @@ export function TopicComposerBar({
                   onPress={onToggleFavorite}
                   accessibilityRole="button"
                   accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                  style={({ pressed }) => [
-                    styles.bottomActionBtn,
-                    { opacity: pressed ? 0.65 : 1 },
-                  ]}
+                  style={({ pressed }) => [styles.bottomActionBtn, { opacity: pressed ? 0.65 : 1 }]}
                 >
                   <Ionicons
                     name={isCollected ? 'bookmark' : 'bookmark-outline'}

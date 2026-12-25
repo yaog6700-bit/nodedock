@@ -30,6 +30,7 @@ export interface WebActionTask {
   buildScript: (requestId: string, timeoutMs: number) => string;
   timeoutMs: number;
   refreshAfterSuccess?: boolean;
+  invalidateAfterSuccess?: boolean;
 }
 
 export interface WebActionHostDriver {
@@ -88,7 +89,12 @@ async function executeWriteTaskWithSessionRecovery(
     notifyWebSessionActive();
     return firstResult;
   }
-  if (firstResult.reason === 'login_required' && getWebSession()?.username) {
+  const canRecoverPreSubmit =
+    firstResult.reason === 'login_required' ||
+    firstResult.reason === 'process_terminated' ||
+    firstResult.reason === 'webview_unavailable' ||
+    firstResult.reason === 'page_load_timeout';
+  if (canRecoverPreSubmit && getWebSession()?.username) {
     await ensureCookieHeaderInWebView(
       'nodeseek.com',
       getCachedNodeSeekCookieHeader() || getWebSession()?.cookie,
@@ -102,10 +108,7 @@ async function executeWriteTaskWithSessionRecovery(
   return firstResult;
 }
 
-function throwForBridgeFailure(
-  result: WebActionBridgeResult,
-  fallbackMessage: string,
-): never {
+function throwForBridgeFailure(result: WebActionBridgeResult, fallbackMessage: string): never {
   const reason = result.reason || '';
   const msg = (result.message || '').trim();
 
@@ -119,11 +122,7 @@ function throwForBridgeFailure(
 
   if (reason === 'login_required' || result.statusCode === 401) {
     notifyWebSessionExpired();
-    throw new NodeSeekApiError(
-      msg || '登录状态已失效，请重新登录 NodeSeek',
-      401,
-      'UNAUTHORIZED',
-    );
+    throw new NodeSeekApiError(msg || '登录状态已失效，请重新登录 NodeSeek', 401, 'UNAUTHORIZED');
   }
 
   if (reason === 'editor_not_found') {
@@ -222,6 +221,29 @@ const PAGE_GUARD_JS_SNIPPET = `
   };
 `;
 
+const SAFE_READ_XHR_BODY_JS_SNIPPET = `
+  const readXhrBody = (xhr) => {
+    try {
+      if (!xhr.responseType || xhr.responseType === 'text') {
+        return typeof xhr.responseText === 'string' ? xhr.responseText : '';
+      }
+      if (xhr.responseType === 'json' && xhr.response !== null && xhr.response !== undefined) {
+        return typeof xhr.response === 'string' ? xhr.response : JSON.stringify(xhr.response);
+      }
+      if (typeof xhr.response === 'string') {
+        return xhr.response;
+      }
+    } catch (_) {
+      try {
+        if (xhr.response !== null && xhr.response !== undefined && typeof xhr.response === 'object') {
+          return JSON.stringify(xhr.response);
+        }
+      } catch (_2) {}
+    }
+    return '';
+  };
+`;
+
 /**
  * 通过与网页同源的已登录 WebView 真实编辑器环境提交回复（彻底解决 `/api/content/new-comment` 的 `csrf check error`）
  */
@@ -245,7 +267,8 @@ export async function submitCommentViaWebView(params: {
       targetUrl,
       forceReload,
       timeoutMs,
-      refreshAfterSuccess: true,
+      refreshAfterSuccess: false,
+      invalidateAfterSuccess: true,
       buildScript: (_id, budgetMs) => {
         const serializedRequestId = JSON.stringify(reqId);
         return `
@@ -427,30 +450,45 @@ export async function submitCommentViaWebView(params: {
       };
 
       if (originalFetch) {
-        window.fetch = function(input, init) {
+        window.fetch = async function(input, init) {
           const reqUrl = typeof input === 'string' ? input : (input && input.url);
-          const p = originalFetch.apply(this, arguments);
-          if (isCommentReq(reqUrl)) {
-            p.then((res) => res.clone().text()
-              .then((body) => handleCommentResponse(res.status, body))
-              .catch(() => handleCommentResponse(res.status, '')))
-              .catch((err) => postBack({ ok: false, reason: 'network_error', message: String(err && err.message || err) }));
+          if (!isCommentReq(reqUrl)) {
+            return originalFetch.apply(this, arguments);
           }
-          return p;
+          try {
+            const res = await originalFetch.apply(this, arguments);
+            let body = '';
+            try {
+              body = await res.clone().text();
+            } catch (_) {}
+            // 在把 fetch Promise 结果交还给网页 Vue 回调前先同步 postBack，防止网页立刻 reload 卸载页面导致回执丢失
+            handleCommentResponse(res.status, body);
+            return res;
+          } catch (err) {
+            postBack({ ok: false, reason: 'network_error', message: String(err && err.message || err) });
+            throw err;
+          }
         };
       }
 
       if (originalXHROpen && originalXHRSend) {
+        ${SAFE_READ_XHR_BODY_JS_SNIPPET}
         window.XMLHttpRequest.prototype.open = function(method, url) {
           this.__nsReqUrl = url;
-          return originalXHROpen.apply(this, arguments);
-        };
-        window.XMLHttpRequest.prototype.send = function() {
-          if (isCommentReq(this.__nsReqUrl)) {
-            this.addEventListener('loadend', () => handleCommentResponse(this.status, this.responseText || ''));
-            this.addEventListener('error', () => postBack({ ok: false, reason: 'network_error', message: '网络请求失败' }));
+          if (isCommentReq(url) && !this.__nsHooked) {
+            this.__nsHooked = true;
+            // 在 open() 阶段率先注册 readystatechange（早于 Axios 在 open 之后挂载的 onreadystatechange），
+            // 确保服务端返回 200 的第一时间先 postBack 回 App，再由网页执行自身的刷新跳转
+            this.addEventListener('readystatechange', () => {
+              if (this.readyState === 4 && this.status > 0) {
+                handleCommentResponse(this.status, readXhrBody(this));
+              }
+            });
+            this.addEventListener('error', () => {
+              postBack({ ok: false, reason: 'network_error', message: '网络请求失败' });
+            });
           }
-          return originalXHRSend.apply(this, arguments);
+          return originalXHROpen.apply(this, arguments);
         };
       }
 
@@ -732,13 +770,18 @@ export async function submitNewDiscussionViaWebView(params: {
       }
 
       if (originalXHROpen && originalXHRSend) {
+        ${SAFE_READ_XHR_BODY_JS_SNIPPET}
         window.XMLHttpRequest.prototype.open = function(method, url) {
           this.__nsPubUrl = url;
           return originalXHROpen.apply(this, arguments);
         };
         window.XMLHttpRequest.prototype.send = function() {
           if (isPublishReq(this.__nsPubUrl)) {
-            this.addEventListener('loadend', () => handlePublishResponse(this.status, this.responseText || ''));
+            this.addEventListener('loadend', () => {
+              if (this.status > 0) {
+                handlePublishResponse(this.status, readXhrBody(this));
+              }
+            });
             this.addEventListener('error', () => postBack({ ok: false, reason: 'network_error', message: '网络请求失败' }));
           }
           return originalXHRSend.apply(this, arguments);
@@ -954,13 +997,13 @@ export async function fetchNodeSeekTextViaWebView(params: {
 
   // 只读请求不排在写操作队列后面：页面已就绪时直接在页面内并发 fetch，避免打开帖子时多个读请求串行等待
   const result = await driver.execute({
-      requestId,
-      targetUrl: `${DEFAULT_API_HOST}/`,
-      reuseAnyNodeSeekPage: true,
-      readOnlyShared: true,
-      timeoutMs,
-      refreshAfterSuccess: false,
-      buildScript: (_id, budgetMs) => `
+    requestId,
+    targetUrl: `${DEFAULT_API_HOST}/`,
+    reuseAnyNodeSeekPage: true,
+    readOnlyShared: true,
+    timeoutMs,
+    refreshAfterSuccess: false,
+    buildScript: (_id, budgetMs) => `
 (function() {
   const requestId = ${sReqId};
   const targetPath = ${sPath};
@@ -1007,7 +1050,7 @@ export async function fetchNodeSeekTextViaWebView(params: {
 })();
 true;
 `,
-    });
+  });
 
   if (!result.ok || !result.data) return null;
   void syncWebViewCookies('nodeseek.com');
@@ -1358,6 +1401,7 @@ export async function editNodeSeekContentViaWebView(params: {
       }
 
       if (originalXHROpen && originalXHRSend) {
+        ${SAFE_READ_XHR_BODY_JS_SNIPPET}
         window.XMLHttpRequest.prototype.open = function(method, url) {
           this.__nsEditUrl = url;
           return originalXHROpen.apply(this, arguments);
@@ -1368,7 +1412,11 @@ export async function editNodeSeekContentViaWebView(params: {
             return undefined;
           }
           if (isContentMutationReq(this.__nsEditUrl)) {
-            this.addEventListener('loadend', () => handleMutationResponse(this.status, this.responseText || ''));
+            this.addEventListener('loadend', () => {
+              if (this.status > 0) {
+                handleMutationResponse(this.status, readXhrBody(this));
+              }
+            });
             this.addEventListener('error', () => postBack({ ok: false, reason: 'network_error', message: '网络请求失败' }));
           }
           return originalXHRSend.apply(this, arguments);
@@ -1538,7 +1586,10 @@ true;
       return;
     }
 
-    if (!/\/new-discussion|[/?&]edit/i.test(followEditUrl) || /\/post-\d+/i.test(new URL(followEditUrl).pathname)) {
+    if (
+      !/\/new-discussion|[/?&]edit/i.test(followEditUrl) ||
+      /\/post-\d+/i.test(new URL(followEditUrl).pathname)
+    ) {
       throw new NodeSeekApiError('未能进入编辑页面，已取消提交', 400, 'API_ERROR');
     }
 
@@ -1715,6 +1766,7 @@ true;
       }
 
       if (originalXHROpen && originalXHRSend) {
+        ${SAFE_READ_XHR_BODY_JS_SNIPPET}
         window.XMLHttpRequest.prototype.open = function(method, url) {
           this.__nsEditPageUrl = url;
           return originalXHROpen.apply(this, arguments);
@@ -1726,7 +1778,11 @@ true;
           }
           if (isContentMutationReq(this.__nsEditPageUrl)) {
             sawMutation = true;
-            this.addEventListener('loadend', () => handleMutationResponse(this.status, this.responseText || ''));
+            this.addEventListener('loadend', () => {
+              if (this.status > 0) {
+                handleMutationResponse(this.status, readXhrBody(this));
+              }
+            });
             this.addEventListener('error', () => postBack({ ok: false, reason: 'network_error', message: '网络请求失败' }));
           }
           return originalXHRSend.apply(this, arguments);
@@ -1776,4 +1832,151 @@ true;
       throwForBridgeFailure(stage2Result, '保存修改失败');
     }
   });
+}
+
+export interface RenderedLuckyDomResult {
+  html: string;
+  text: string;
+  domWinners?: { floor?: number; username: string; uid?: number }[];
+}
+
+/**
+ * 在后台共享 WKWebView 中打开 NodeSeek 官方 `/lucky?...` Vue 开奖页面，
+ * 等待前端随机种子与中奖名单渲染完成后提取结构化中奖结果与容器 HTML。
+ */
+export async function fetchLuckyDrawRenderedDomViaWebView(
+  luckyUrl: string,
+  postId?: number,
+  timeoutMs = 12_000,
+): Promise<RenderedLuckyDomResult | null> {
+  const driver = activeDriver;
+  if (!driver?.isReady()) return null;
+
+  const requestId = nextRequestId();
+  const sReqId = JSON.stringify(requestId);
+  const sPostId = JSON.stringify(postId ?? 0);
+
+  const result = await enqueueWebAction(async () => {
+    const currentDriver = activeDriver;
+    if (!currentDriver?.isReady()) {
+      return { ok: false, reason: 'webview_unavailable' } as WebActionBridgeResult;
+    }
+    return currentDriver.execute({
+      requestId,
+      targetUrl: luckyUrl,
+      reuseAnyNodeSeekPage: false,
+      forceReload: false,
+      timeoutMs,
+      refreshAfterSuccess: false,
+      buildScript: (_id, budgetMs) => `
+(function() {
+  const requestId = ${sReqId};
+  const targetPostId = ${sPostId};
+  const maxWaitMs = ${Math.max(4500, budgetMs - 1500)};
+  let resolved = false;
+  const postBack = (payload) => {
+    if (resolved) return;
+    resolved = true;
+    window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+      __nsBridge: true,
+      requestId,
+      payload
+    }));
+  };
+  ${PAGE_GUARD_JS_SNIPPET}
+  (async () => {
+    try {
+      const guard = checkPageGuard();
+      if (guard.blocked && guard.reason === 'challenge_required') {
+        postBack({ ok: false, reason: guard.reason, message: guard.message });
+        return;
+      }
+      const start = Date.now();
+      const extract = () => {
+        const root = document.querySelector('#nsk-body') || document.querySelector('main') || document.querySelector('#app') || document.body;
+        if (!root) return null;
+        const text = String(root.innerText || root.textContent || '').replace(/\\s+/g, ' ').trim();
+        const html = String(root.innerHTML || '');
+        const domWinners = [];
+        const seen = {};
+        const anchors = Array.from(root.querySelectorAll('a[href*="/space/"], a[href*="/member/"]'));
+        for (const a of anchors) {
+          if (a.closest('header, nav, .nsk-head, #nsk-head')) continue;
+          const href = a.getAttribute('href') || '';
+          const m = href.match(/\\/(?:space|member)\\/([^/?#]+)/i);
+          if (!m) continue;
+          const rawId = decodeURIComponent(m[1]).trim();
+          const name = String(a.textContent || '').trim().replace(/^@/, '') || rawId;
+          if (!name || /登录|注册/i.test(name)) continue;
+          const row = a.closest('tr, li, .lucky-item, .winner-item, .result-item, div') || a.parentElement;
+          const rowHtml = row ? row.innerHTML : '';
+          const rowText = row ? String(row.textContent || '') : '';
+          let floor;
+          const postLink = row ? row.querySelector('a[href*="/post-"]') : null;
+          const postHref = postLink ? (postLink.getAttribute('href') || '') : '';
+          const pm = postHref.match(/#(\\d+)\\b/) || rowHtml.match(/\\/post-\\d+-\\d+#(\\d+)\\b/);
+          const fm = rowText.match(/#(\\d{1,6})\\b/) || rowText.match(/第?\\s*(\\d{1,6})\\s*楼/);
+          if (pm) floor = Number(pm[1]);
+          else if (fm) floor = Number(fm[1]);
+          if (floor === undefined && !/中奖|获奖|幸运|开奖结果|winner|lucky/i.test(rowText + ' ' + text)) continue;
+          const key = String(floor || 'x') + ':' + name.toLowerCase();
+          if (seen[key]) continue;
+          seen[key] = true;
+          domWinners.push({
+            floor,
+            username: name,
+            uid: /^\\d+$/.test(rawId) ? Number(rawId) : undefined
+          });
+        }
+        if (domWinners.length === 0 && targetPostId > 0) {
+          const floorAnchors = Array.from(root.querySelectorAll('a[href*="/post-' + targetPostId + '-"]'));
+          for (const fa of floorAnchors) {
+            const href = fa.getAttribute('href') || '';
+            const fm = href.match(/#(\\d+)\\b/);
+            if (!fm) continue;
+            const fl = Number(fm[1]);
+            const key = 'f:' + fl;
+            if (!fl || seen[key]) continue;
+            seen[key] = true;
+            const label = String(fa.textContent || '').trim().replace(/^@/, '');
+            domWinners.push({
+              floor: fl,
+              username: label && !/^#?\\d+\\s*楼?$/.test(label) ? label : ('#' + fl + ' 楼')
+            });
+          }
+        }
+        const ready =
+          domWinners.length > 0 ||
+          /未到开奖时间|尚未开奖|暂无符合条件|没有符合条件|无人中奖|中奖名单|开奖结果/i.test(text);
+        return { html, text, domWinners, ready };
+      };
+
+      let latest = extract();
+      while ((!latest || !latest.ready || (latest.domWinners.length === 0 && /加载中|计算中|loading/i.test(latest.text))) && Date.now() - start < maxWaitMs) {
+        await new Promise((r) => window.setTimeout(r, 320));
+        latest = extract();
+      }
+      postBack({
+        ok: true,
+        data: latest || { html: '', text: '', domWinners: [] }
+      });
+    } catch (err) {
+      postBack({ ok: false, reason: 'js_exception', message: String(err && err.message || err) });
+    }
+  })();
+})();
+true;
+`,
+    });
+  });
+
+  if (!result.ok || !result.data) {
+    return null;
+  }
+  const data = result.data as Partial<RenderedLuckyDomResult>;
+  return {
+    html: typeof data.html === 'string' ? data.html : '',
+    text: typeof data.text === 'string' ? data.text : '',
+    domWinners: Array.isArray(data.domWinners) ? data.domWinners : undefined,
+  };
 }

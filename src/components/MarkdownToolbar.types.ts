@@ -8,6 +8,7 @@ export type MarkdownFormatAction =
   | 'code'
   | 'codeblock'
   | 'quote'
+  | 'divider'
   | 'unordered-list'
   | 'ordered-list'
   | 'link';

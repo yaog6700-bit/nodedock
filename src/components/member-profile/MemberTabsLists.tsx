@@ -2,13 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import React, { type ReactElement } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  View,
-  type RefreshControlProps,
-} from 'react-native';
+import { ActivityIndicator, Pressable, Text, View, type RefreshControlProps } from 'react-native';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 
 import type { MemberReplyItem, NodeSummary, TopicSummary } from '@/api';
@@ -169,9 +163,7 @@ export function MemberTopicsTab({
                 {isFetchingMoreTopics ? (
                   <ActivityIndicator size="small" color={colors.brand} />
                 ) : (
-                  <Text
-                    style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}
-                  >
+                  <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
                     查看更多主题
                   </Text>
                 )}
@@ -336,6 +328,14 @@ export function MemberRepliesTab({
           isLoadingMore={isFetchingMoreReplies}
           hasMore={hasMoreReplies}
           hasItems={replies.length > 0}
+          actionLabel={
+            repliesError && replies.length > 0 && hasMoreReplies
+              ? '加载失败，点击重试'
+              : hasMoreReplies
+                ? '点击加载更多回复'
+                : undefined
+          }
+          onAction={onFetchMoreReplies}
           endLabel="已加载全部回复"
         />
       }
@@ -426,9 +426,7 @@ export function FavoriteTopicsTab({
           <EmptyState
             icon="cloud-offline-outline"
             title="加载主题收藏失败"
-            description={
-              favTopicsError instanceof Error ? favTopicsError.message : '请稍后重试'
-            }
+            description={favTopicsError instanceof Error ? favTopicsError.message : '请稍后重试'}
             actionLabel="重试"
             onAction={onRefetchFavTopics}
           />
@@ -487,10 +485,7 @@ export function FavoriteNodesTab({
       recycleItems
       estimatedItemSize={64}
       style={{ backgroundColor: colors.canvas }}
-      contentContainerStyle={[
-        styles.favNodesContent,
-        { paddingBottom: bottomInset + spacing.xl },
-      ]}
+      contentContainerStyle={[styles.favNodesContent, { paddingBottom: bottomInset + spacing.xl }]}
       refreshControl={refreshControl}
       renderItem={({ item }: { item: NodeSummary }) => (
         <FavoriteNodeRow node={item} onPress={onOpenNode} />
@@ -510,9 +505,7 @@ export function FavoriteNodesTab({
           <EmptyState
             icon="cloud-offline-outline"
             title="加载节点收藏失败"
-            description={
-              favNodesError instanceof Error ? favNodesError.message : '请稍后重试'
-            }
+            description={favNodesError instanceof Error ? favNodesError.message : '请稍后重试'}
             actionLabel="重试"
             onAction={onRefetchFavNodes}
           />
@@ -581,10 +574,7 @@ export function BrowsingHistoryTab({
             <Pressable
               hitSlop={8}
               onPress={onConfirmClearHistory}
-              style={({ pressed }) => [
-                styles.historyClearBtn,
-                { opacity: pressed ? 0.65 : 1 },
-              ]}
+              style={({ pressed }) => [styles.historyClearBtn, { opacity: pressed ? 0.65 : 1 }]}
             >
               <Ionicons name="trash-outline" size={13} color={colors.textSecondary} />
               <Text

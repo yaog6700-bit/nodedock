@@ -1,12 +1,5 @@
 export type RoleBadgeTone =
-  | 'admin'
-  | 'mod'
-  | 'dev'
-  | 'vendor'
-  | 'bot'
-  | 'warning'
-  | 'muted'
-  | 'neutral';
+  'admin' | 'mod' | 'dev' | 'vendor' | 'bot' | 'warning' | 'muted' | 'neutral';
 
 export interface ResolvedBadgeVisual {
   label: string;
@@ -42,6 +35,16 @@ const CANONICAL_ROLE_MAP: Record<string, ResolvedBadgeVisual> = {
   频道: { label: '频道', tone: 'vendor' },
   bot: { label: 'BOT', tone: 'bot' },
   机器人: { label: 'BOT', tone: 'bot' },
+  active: { label: '活跃', tone: 'dev' },
+  活跃: { label: '活跃', tone: 'dev' },
+  arrange: { label: '公关策划', tone: 'mod' },
+  公关策划: { label: '公关策划', tone: 'mod' },
+  contributor: { label: '贡献者', tone: 'dev' },
+  贡献者: { label: '贡献者', tone: 'dev' },
+  reviewer: { label: '审核', tone: 'mod' },
+  audit: { label: '审核', tone: 'mod' },
+  审核: { label: '审核', tone: 'mod' },
+  vip: { label: 'VIP', tone: 'vendor' },
   pro: { label: 'PRO', tone: 'neutral' },
   已停用: { label: '已停用', tone: 'muted' },
   停用: { label: '已停用', tone: 'muted' },

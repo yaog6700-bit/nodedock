@@ -8,6 +8,7 @@ import { formatLedgerTime, LedgerRow } from '@/components/account/LedgerRow';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -33,7 +34,7 @@ export default function StardustHistoryScreen() {
   if (!hasWebSession) {
     return (
       <SafeScreen>
-        <Stack.Screen options={{ title: '星辰账簿' }} />
+        <Stack.Screen options={getIosNativeFormScreenOptions('星辰账簿', colors.isDark)} />
         <EmptyState
           icon="person-circle-outline"
           title="尚未登录 NodeSeek"
@@ -47,7 +48,7 @@ export default function StardustHistoryScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '星辰账簿' }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions('星辰账簿', colors.isDark)} />
       <LegendList
         data={rows}
         keyExtractor={(item) => String(item.id)}

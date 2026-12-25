@@ -104,9 +104,9 @@ describe('planEmptyFill', () => {
 
   it('用户点继续后再放行一轮', () => {
     const pageCount = EMPTY_FILL_MAX_AUTO_FETCHES + 1;
-    expect(
-      planEmptyFill({ ...base, pageCount, extraAllowance: EMPTY_FILL_MAX_AUTO_FETCHES }),
-    ).toBe('fetch');
+    expect(planEmptyFill({ ...base, pageCount, extraAllowance: EMPTY_FILL_MAX_AUTO_FETCHES })).toBe(
+      'fetch',
+    );
     expect(
       planEmptyFill({
         ...base,

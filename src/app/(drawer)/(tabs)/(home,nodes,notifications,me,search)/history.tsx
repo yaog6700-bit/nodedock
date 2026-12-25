@@ -9,9 +9,10 @@ import type { TopicSummary } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { SplitLayout } from '@/components/SplitLayout';
 import { SplitTopicPane } from '@/components/SplitTopicPane';
-import { TopicCard } from '@/components/TopicCard';
+import { SwipeableTopicCard } from '@/components/SwipeableTopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useSplitOwnerKey, useSplitTopicPane } from '@/hooks/useSplitTopicPane';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
@@ -20,7 +21,6 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatViewedTime } from '@/utils/format';
 import { getSplitLeftPaneWidth, LIST_SPLIT_PANE_WIDTH } from '@/utils/splitLayout';
-import { showActionMenu } from '@/utils/moderationActions';
 import { toastSuccess } from '@/utils/toast';
 
 export default function BrowsingHistoryScreen() {
@@ -45,26 +45,6 @@ export default function BrowsingHistoryScreen() {
     router.push({ pathname: '/member/[username]', params: { username } });
   }, []);
 
-  const handleLongPressItem = useCallback(
-    (topic: TopicSummary) => {
-      showActionMenu(topic.title, undefined, [
-        {
-          label: '打开主题',
-          onPress: () => handleOpenTopic(topic),
-        },
-        {
-          label: '删除此条记录',
-          destructive: true,
-          onPress: () => {
-            removeHistoryItem(topic.id);
-            toastSuccess('已删除该条浏览记录');
-          },
-        },
-      ]);
-    },
-    [handleOpenTopic, removeHistoryItem],
-  );
-
   const handleConfirmClear = useCallback(() => {
     if (historyItems.length === 0) return;
     void Haptics.selectionAsync();
@@ -88,6 +68,7 @@ export default function BrowsingHistoryScreen() {
       keyExtractor={(item) => String(item.id)}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 104 : 76}
+      contentInsetAdjustmentBehavior="automatic"
       style={{ flex: 1, backgroundColor: colors.canvas }}
       contentContainerStyle={[
         viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
@@ -100,17 +81,24 @@ export default function BrowsingHistoryScreen() {
               style={[typography.metadata, { color: colors.textTertiary }]}
               maxFontSizeMultiplier={1.35}
             >
-              共 {historyItems.length} 条记录 · 长按单条可删除
+              共 {historyItems.length} 条记录 · 左滑可删除 · 长按弹出快捷菜单
             </Text>
           </View>
         ) : null
       }
       renderItem={({ item }) => (
-        <TopicCard
+        <SwipeableTopicCard
           topic={item}
+          alwaysAllowSwipe
+          destructiveSwipeAction={{
+            label: '删除记录',
+            onPress: () => {
+              removeHistoryItem(item.id);
+              toastSuccess('已删除该条浏览记录');
+            },
+          }}
           selected={selectedTopicId === item.id}
           onPress={handleOpenTopic}
-          onLongPress={handleLongPressItem}
           onPressNode={handleOpenNode}
           onPressMember={handleOpenMember}
           showPreview={false}
@@ -142,7 +130,7 @@ export default function BrowsingHistoryScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '浏览历史' }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions('浏览历史', colors.isDark)} />
       {historyItems.length > 0 ? (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button icon="trash" onPress={handleConfirmClear}>

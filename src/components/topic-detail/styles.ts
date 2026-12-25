@@ -54,19 +54,21 @@ export const styles = StyleSheet.create({
   },
   authorRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
   },
   authorPressable: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
   },
   avatar: {
     width: 32,
     height: 32,
     borderRadius: 16,
+    marginTop: 2,
   },
   avatarPlaceholder: {
     alignItems: 'center',
@@ -74,14 +76,18 @@ export const styles = StyleSheet.create({
   },
   authorMeta: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
+    gap: 3,
   },
   authorNameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    rowGap: 4,
   },
   nodePill: {
+    flexShrink: 0,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.soft,

@@ -600,16 +600,40 @@ public class CookieBridgeModule: Module {
       }
     }
 
-    AsyncFunction("syncLaunchAccount") { (username: String?, avatarUrl: String?, userAgent: String?, forceRefresh: Bool?, promise: Promise) in
+    AsyncFunction("playHolidayEffect") { (theme: String, mode: String?, promise: Promise) in
+      Task { @MainActor in
+        NSHolidayParticleWindowManager.shared.play(theme: theme, mode: mode ?? "burst")
+        promise.resolve(true)
+      }
+    }
+
+    AsyncFunction("stopHolidayEffect") { (promise: Promise) in
+      Task { @MainActor in
+        NSHolidayParticleWindowManager.shared.stopAll()
+        promise.resolve(true)
+      }
+    }
+
+    AsyncFunction("syncLaunchAccount") { (username: String?, avatarUrl: String?, userAgent: String?, forceRefresh: Bool?, uid: Int?, promise: Promise) in
       Task {
         await NSLaunchAccountAvatarStore.shared.sync(
           username: username,
+          uid: uid,
           avatarUrlString: avatarUrl,
           userAgent: userAgent ?? "",
           forceRefresh: forceRefresh ?? false
         )
         promise.resolve(true)
       }
+    }
+
+    AsyncFunction("dropLocalUploadedAvatar") { (avatarUrlOrUid: String, promise: Promise) in
+      let trimmed = avatarUrlOrUid.trimmingCharacters(in: .whitespacesAndNewlines)
+      let uid = Int(trimmed) ?? NSLaunchAccountAvatarStore.extractAvatarUid(from: trimmed) ?? 0
+      if uid > 0 {
+        NSLaunchAccountAvatarStore.dropLocalUploadedAvatars(forUid: uid)
+      }
+      promise.resolve(true)
     }
 
     AsyncFunction("commitUploadedAvatar") { (username: String, uid: Int, fileUri: String, promise: Promise) in
@@ -652,6 +676,21 @@ public class CookieBridgeModule: Module {
 
     AsyncFunction("clearSeekMailData") { (promise: Promise) in
       Self.handleClearSeekMailData(promise: promise)
+    }
+
+    AsyncFunction("openUniversalLink") { (urlString: String, promise: Promise) in
+      let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let url = URL(string: trimmed),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "https" || scheme == "http" else {
+        promise.resolve(false)
+        return
+      }
+      Task { @MainActor in
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+          promise.resolve(opened)
+        }
+      }
     }
 
     View(MediaContextMenuView.self) {
@@ -2208,13 +2247,418 @@ private struct ODToastHostView: View {
   }
 }
 
-private final class ODToastPassthroughWindow: UIWindow {
+private class ODToastPassthroughWindow: UIWindow {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let manager = ODToastManager.shared
     guard manager.current != nil, manager.bannerFrame.contains(point) else {
       return nil
     }
     return super.hitTest(point, with: event)
+  }
+}
+
+private final class NSHolidayPassthroughWindow: ODToastPassthroughWindow {
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    return nil
+  }
+}
+
+private struct NSHolidayParticleSeed {
+  enum GlyphKind {
+    case snowflake
+    case snowBokeh
+    case sparkle(Color)
+    case confetti(Color)
+    case emoji(String)
+  }
+
+  let xNorm: CGFloat
+  let spawnDelay: Double
+  let fallSpeed: CGFloat
+  let swayAmp: CGFloat
+  let swayFreq: Double
+  let swayPhase: Double
+  let size: CGFloat
+  let initialRotation: Double
+  let spinSpeed: Double
+  let opacity: Double
+  let kind: GlyphKind
+}
+
+@MainActor
+private final class NSHolidayPlaybackState: ObservableObject {
+  @Published var sessionID: Int = 0
+  @Published var startTime: CFTimeInterval = 0
+  @Published var duration: Double = 8.4
+  @Published var ambient: Bool = false
+  @Published var seeds: [NSHolidayParticleSeed] = []
+}
+
+private struct NSHolidayCanvasOverlayView: View {
+  @ObservedObject var state: NSHolidayPlaybackState
+
+  private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+    guard edge1 > edge0 else { return x >= edge1 ? 1.0 : 0.0 }
+    let t = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+  }
+
+  private static func drawSixArmSnowflake(in ctx: inout GraphicsContext, radius r: CGFloat) {
+    var path = Path()
+    for i in 0..<6 {
+      let ang = CGFloat(i) * (.pi / 3.0)
+      let tip = CGPoint(x: cos(ang) * r, y: sin(ang) * r)
+      path.move(to: .zero)
+      path.addLine(to: tip)
+      let branchBase = CGPoint(x: cos(ang) * (r * 0.58), y: sin(ang) * (r * 0.58))
+      for dir in [-1.0, 1.0] {
+        let bAng = ang + CGFloat(dir) * (.pi / 4.2)
+        let bLen = r * 0.36
+        let bTip = CGPoint(
+          x: branchBase.x + cos(bAng) * bLen,
+          y: branchBase.y + sin(bAng) * bLen
+        )
+        path.move(to: branchBase)
+        path.addLine(to: bTip)
+      }
+    }
+    // 外层冰蓝柔光描边，保证浅色白底和深色黑底下都晶莹立体
+    ctx.stroke(
+      path,
+      with: .color(Color(.sRGB, red: 0.32, green: 0.75, blue: 0.98, opacity: 0.55)),
+      style: StrokeStyle(lineWidth: max(2.4, r * 0.30), lineCap: .round)
+    )
+    ctx.stroke(
+      path,
+      with: .color(Color(.sRGB, red: 0.97, green: 0.995, blue: 1.0, opacity: 0.98)),
+      style: StrokeStyle(lineWidth: max(1.4, r * 0.16), lineCap: .round)
+    )
+  }
+
+  private static func fourPointStarPath(radius r: CGFloat) -> Path {
+    var path = Path()
+    for i in 0..<8 {
+      let ang = CGFloat(i) * (.pi / 4.0) - .pi * 0.5
+      let rad = (i % 2 == 0) ? r : r * 0.28
+      let pt = CGPoint(x: cos(ang) * rad, y: sin(ang) * rad)
+      if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+    }
+    path.closeSubpath()
+    return path
+  }
+
+  var body: some View {
+    GeometryReader { _ in
+      if !state.seeds.isEmpty {
+        TimelineView(.animation) { timeline in
+          let _ = timeline.date.timeIntervalSinceReferenceDate
+          let elapsed = max(0.0, CACurrentMediaTime() - state.startTime)
+
+          Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let globalFadeOut = state.ambient
+              ? 1.0
+              : (1.0 - Self.smoothstep(state.duration - 1.15, state.duration, elapsed))
+            guard globalFadeOut > 0.005 else { return }
+
+            let travelSpan = size.height + 84.0
+
+            for seed in state.seeds {
+              let localT = elapsed - seed.spawnDelay
+              guard localT >= 0 else { continue }
+
+              let rawFall = CGFloat(localT) * seed.fallSpeed
+              let yPos: CGFloat
+              if state.ambient {
+                let wrapped = rawFall.truncatingRemainder(dividingBy: travelSpan)
+                yPos = -42.0 + wrapped
+              } else {
+                yPos = -42.0 + rawFall
+                if yPos > size.height + 44.0 { continue }
+              }
+
+              let baseX = seed.xNorm * size.width
+              let sway = sin(localT * seed.swayFreq + seed.swayPhase) * Double(seed.swayAmp)
+              let xPos = min(size.width - 8, max(8, baseX + CGFloat(sway)))
+
+              let enterAlpha = Self.smoothstep(0.0, 0.28, localT)
+              let bottomFade = 1.0 - Self.smoothstep(Double(size.height - 56), Double(size.height + 36), Double(yPos))
+              let finalAlpha = seed.opacity * enterAlpha * bottomFade * globalFadeOut
+              guard finalAlpha > 0.01 else { continue }
+
+              let angle = Angle.radians(seed.initialRotation + localT * seed.spinSpeed)
+
+              context.drawLayer { layerCtx in
+                layerCtx.opacity = finalAlpha
+                layerCtx.translateBy(x: xPos, y: yPos)
+                layerCtx.rotate(by: angle)
+
+                switch seed.kind {
+                case .snowflake:
+                  Self.drawSixArmSnowflake(in: &layerCtx, radius: seed.size * 0.5)
+
+                case .snowBokeh:
+                  let r = seed.size * 0.5
+                  let rect = CGRect(x: -r, y: -r, width: seed.size, height: seed.size)
+                  layerCtx.fill(
+                    Path(ellipseIn: rect),
+                    with: .radialGradient(
+                      Gradient(colors: [
+                        Color(.sRGB, red: 0.96, green: 0.99, blue: 1.0, opacity: 0.95),
+                        Color(.sRGB, red: 0.45, green: 0.80, blue: 0.99, opacity: 0.48),
+                        Color(.sRGB, red: 0.35, green: 0.74, blue: 0.98, opacity: 0.0),
+                      ]),
+                      center: .zero,
+                      startRadius: 0,
+                      endRadius: r
+                    )
+                  )
+
+                case .sparkle(let tint):
+                  let star = Self.fourPointStarPath(radius: seed.size * 0.5)
+                  layerCtx.fill(star, with: .color(tint))
+
+                case .confetti(let tint):
+                  let w = seed.size
+                  let h = seed.size * 0.56
+                  let flap = max(0.32, abs(cos(localT * seed.spinSpeed * 1.35)))
+                  let rect = CGRect(x: -w * 0.5, y: -h * 0.5 * CGFloat(flap), width: w, height: h * CGFloat(flap))
+                  layerCtx.fill(
+                    Path(roundedRect: rect, cornerRadius: 3.0),
+                    with: .color(tint)
+                  )
+
+                case .emoji(let symbol):
+                  let resolved = layerCtx.resolve(
+                    Text(symbol).font(.system(size: seed.size))
+                  )
+                  layerCtx.draw(resolved, at: .zero, anchor: .center)
+                }
+              }
+            }
+          }
+          .id(state.sessionID)
+        }
+      }
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+  }
+}
+
+@MainActor
+private final class NSHolidayParticleWindowManager {
+  static let shared = NSHolidayParticleWindowManager()
+
+  private var window: NSHolidayPassthroughWindow?
+  private let state = NSHolidayPlaybackState()
+  private var cleanupWorkItem: DispatchWorkItem?
+
+  private init() {}
+
+  private func ensureWindow() -> NSHolidayPassthroughWindow? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    guard
+      let scene = scenes.first(where: { $0.activationState == .foregroundActive })
+        ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+        ?? scenes.first
+    else {
+      return nil
+    }
+
+    if let existing = window {
+      if existing.windowScene !== scene {
+        existing.windowScene = scene
+      }
+      existing.frame = scene.coordinateSpace.bounds
+      return existing
+    }
+
+    let hosting = UIHostingController(rootView: NSHolidayCanvasOverlayView(state: state))
+    hosting.view.backgroundColor = .clear
+    hosting.view.isOpaque = false
+    hosting.view.isUserInteractionEnabled = false
+
+    let win = NSHolidayPassthroughWindow(windowScene: scene)
+    win.frame = scene.coordinateSpace.bounds
+    win.windowLevel = .alert + 1
+    win.backgroundColor = .clear
+    win.isOpaque = false
+    win.isUserInteractionEnabled = false
+    win.rootViewController = hosting
+    win.isHidden = false
+    window = win
+    return win
+  }
+
+  func play(theme: String, mode: String) {
+    guard let win = ensureWindow() else { return }
+    cleanupWorkItem?.cancel()
+    win.isHidden = false
+
+    let isAmbient = (mode == "ambient")
+    let totalDuration: Double = 8.4
+    state.seeds = buildFullScreenSeeds(theme: theme, ambient: isAmbient)
+    state.ambient = isAmbient
+    state.duration = totalDuration
+    state.startTime = CACurrentMediaTime()
+    state.sessionID &+= 1
+
+    guard !isAmbient else { return }
+
+    let cleanItem = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.state.seeds = []
+      self.window?.isHidden = true
+    }
+    cleanupWorkItem = cleanItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + totalDuration + 0.15, execute: cleanItem)
+  }
+
+  func stopAll() {
+    cleanupWorkItem?.cancel()
+    cleanupWorkItem = nil
+    state.seeds = []
+    window?.isHidden = true
+  }
+
+  private func buildFullScreenSeeds(theme: String, ambient: Bool) -> [NSHolidayParticleSeed] {
+    let count = ambient ? 34 : 72
+    let lanes = 12
+    var result: [NSHolidayParticleSeed] = []
+    result.reserveCapacity(count)
+
+    let gold = Color(.sRGB, red: 1.0, green: 0.80, blue: 0.20, opacity: 1.0)
+    let rose = Color(.sRGB, red: 0.98, green: 0.34, blue: 0.52, opacity: 1.0)
+    let cyan = Color(.sRGB, red: 0.24, green: 0.78, blue: 0.98, opacity: 1.0)
+    let violet = Color(.sRGB, red: 0.68, green: 0.44, blue: 0.98, opacity: 1.0)
+    let crimson = Color(.sRGB, red: 0.94, green: 0.18, blue: 0.22, opacity: 1.0)
+    let iceStar = Color(.sRGB, red: 0.46, green: 0.85, blue: 1.0, opacity: 0.95)
+
+    for idx in 0..<count {
+      // 12 等分水平轨道 + 轨道内随机微扰，100% 保证左、中、右全屏宽度均匀飘落无死角
+      let lane = idx % lanes
+      let laneWidth = 0.92 / CGFloat(lanes)
+      let laneStart = 0.04 + CGFloat(lane) * laneWidth
+      let xNorm = laneStart + CGFloat.random(in: 0.05...0.95) * laneWidth
+
+      let waveRatio = Double(idx) / Double(max(1, count - 1))
+      let spawnDelay = ambient
+        ? Double.random(in: 0.0...4.2)
+        : (waveRatio * 3.35 + Double.random(in: 0.0...0.28))
+
+      let depthTier = idx % 3 // 0: 远景柔焦, 1: 中景主力, 2: 近景主角
+      let speedBase: CGFloat = depthTier == 2 ? 215 : (depthTier == 1 ? 175 : 138)
+      let fallSpeed = speedBase * CGFloat.random(in: 0.86...1.16) * (ambient ? 0.68 : 1.0)
+      let swayAmp = CGFloat.random(in: 13...30)
+      let swayFreq = Double.random(in: 1.25...2.35)
+      let swayPhase = Double.random(in: 0...(2.0 * .pi))
+
+      let glyph: NSHolidayParticleSeed.GlyphKind
+      let size: CGFloat
+      let spin: Double
+      let initRot: Double
+      let opacity: Double
+
+      switch theme {
+      case "newYear":
+        let mod = idx % 10
+        if mod == 0 || mod == 5 {
+          glyph = .emoji(mod == 0 ? "🎉" : "✨")
+          size = CGFloat.random(in: 21...27)
+          spin = Double.random(in: -0.7...0.7)
+          initRot = Double.random(in: -0.35...0.35)
+          opacity = 0.96
+        } else if mod % 3 == 1 {
+          glyph = .sparkle(gold)
+          size = CGFloat.random(in: 13...20)
+          spin = Double.random(in: -1.8...1.8)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = 0.95
+        } else {
+          let palette = [rose, cyan, violet, gold]
+          glyph = .confetti(palette[idx % palette.count])
+          size = CGFloat.random(in: 12...17)
+          spin = Double.random(in: -2.8...2.8)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = 0.92
+        }
+
+      case "springFestival":
+        let mod = idx % 9
+        if mod == 0 || mod == 4 {
+          glyph = .emoji("🧧")
+          size = CGFloat.random(in: 22...28)
+          spin = Double.random(in: -0.55...0.55)
+          initRot = Double.random(in: -0.28...0.28)
+          opacity = 0.98
+        } else if mod == 7 {
+          glyph = .emoji("✨")
+          size = CGFloat.random(in: 19...24)
+          spin = Double.random(in: -0.8...0.8)
+          initRot = 0
+          opacity = 0.95
+        } else if mod % 2 == 1 {
+          glyph = .sparkle(gold)
+          size = CGFloat.random(in: 13...20)
+          spin = Double.random(in: -1.6...1.6)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = 0.95
+        } else {
+          glyph = .confetti(idx % 2 == 0 ? crimson : gold)
+          size = CGFloat.random(in: 12...16)
+          spin = Double.random(in: -2.4...2.4)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = 0.90
+        }
+
+      default: // "christmas"
+        let mod = idx % 9
+        if mod == 0 || mod == 5 {
+          glyph = .emoji("🎄")
+          size = CGFloat.random(in: 21...28)
+          spin = Double.random(in: -0.45...0.45)
+          initRot = Double.random(in: -0.22...0.22)
+          opacity = 0.97
+        } else if depthTier == 0 {
+          glyph = .snowBokeh
+          size = CGFloat.random(in: 10...16)
+          spin = 0
+          initRot = 0
+          opacity = Double.random(in: 0.65...0.88)
+        } else if mod == 3 {
+          glyph = .sparkle(iceStar)
+          size = CGFloat.random(in: 12...17)
+          spin = Double.random(in: -1.3...1.3)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = 0.92
+        } else {
+          glyph = .snowflake
+          size = depthTier == 2 ? CGFloat.random(in: 18...25) : CGFloat.random(in: 13...18)
+          spin = Double.random(in: -1.25...1.25)
+          initRot = Double.random(in: 0...(.pi * 2))
+          opacity = Double.random(in: 0.86...0.98)
+        }
+      }
+
+      result.append(
+        NSHolidayParticleSeed(
+          xNorm: xNorm,
+          spawnDelay: spawnDelay,
+          fallSpeed: fallSpeed,
+          swayAmp: swayAmp,
+          swayFreq: swayFreq,
+          swayPhase: swayPhase,
+          size: size,
+          initialRotation: initRot,
+          spinSpeed: spin,
+          opacity: opacity,
+          kind: glyph
+        )
+      )
+    }
+
+    return result
   }
 }
 
@@ -3189,11 +3633,28 @@ private final class NSSvgWebSnapshotRenderer: NSObject {
     return try await task.value
   }
 
+  private static var didPruneLegacyCache = false
+
+  private static func pruneLegacyCacheIfNeeded(in dir: URL) {
+    guard !didPruneLegacyCache else { return }
+    didPruneLegacyCache = true
+    guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+      return
+    }
+    for file in files {
+      let name = file.lastPathComponent
+      if name.hasPrefix("svg-") && !name.hasPrefix("svg-v4-") {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+  }
+
   private static func renderInternal(svgUrlString: String, userAgent: String) async throws -> [String: Any] {
     let dir = try cacheDir()
-    let hash = fnv1aHex(svgUrlString)
-    let pngURL = dir.appendingPathComponent("svg-\(hash).png")
-    let metaURL = dir.appendingPathComponent("svg-\(hash).json")
+    pruneLegacyCacheIfNeeded(in: dir)
+    let hash = fnv1aHex("v4|\(svgUrlString)")
+    let pngURL = dir.appendingPathComponent("svg-v4-\(hash).png")
+    let metaURL = dir.appendingPathComponent("svg-v4-\(hash).json")
 
     if FileManager.default.fileExists(atPath: pngURL.path),
        let metaData = try? Data(contentsOf: metaURL),
@@ -3257,10 +3718,54 @@ private final class NSSvgWebSnapshotRenderer: NSObject {
       .replacingOccurrences(of: "&#13;", with: "")
       .replacingOccurrences(of: "&#x0d;", with: "", options: .caseInsensitive)
 
-    let isCheckPlaceReport = (remoteURL.host?.lowercased().contains("check.place") == true)
+    let lowerHost = remoteURL.host?.lowercased() ?? ""
+    let isCheckPlaceReport = lowerHost.contains("check.place")
+    let isBenchmarkReport =
+      isCheckPlaceReport
+      || lowerHost.contains("nodequality.")
+      || lowerHost.contains("tcpquality.")
+    let needsFullWebDomRenderer =
+      isBenchmarkReport
+      || svgText.range(of: "@font-face", options: .caseInsensitive) != nil
+      || svgText.range(of: "@import", options: .caseInsensitive) != nil
+      || svgText.range(of: "<style", options: .caseInsensitive) != nil
+      || svgText.range(of: "<foreignobject", options: .caseInsensitive) != nil
+      || svgText.range(
+        of: #"\b(?:width|height)\s*=\s*["'][^"']*(?:ch|em|rem|%)"#,
+        options: [.regularExpression, .caseInsensitive]
+      ) != nil
+
+    // 1. 仅对无 <style>/<foreignObject>/相对字宽单位的简单图标或徽章使用快速 HTML5 <canvas> 光栅化；
+    //    测评报告（Check.Place / NodeQuality / TcpQuality）及带 CSS 样式表的 SVG 统一走完整 WebKit DOM 分片快照
+    if !needsFullWebDomRenderer,
+       let canvasRes = try? await NSAvatarWebCanvasRasterizer.shared.rasterizeProportional(
+         svgText: svgText,
+         maxSide: 1200,
+         userAgent: userAgent
+       ),
+       canvasRes.pngData.count > 128,
+       canvasRes.width > 1,
+       canvasRes.height > 1 {
+      try canvasRes.pngData.write(to: pngURL, options: .atomic)
+      if let metaBytes = try? JSONSerialization.data(withJSONObject: [
+        "width": canvasRes.width,
+        "height": canvasRes.height,
+      ]) {
+        try? metaBytes.write(to: metaURL, options: .atomic)
+      }
+      return [
+        "uri": pngURL.absoluteString,
+        "width": canvasRes.width,
+        "height": canvasRes.height,
+      ]
+    }
+
+    let reportTypographyFallback = isBenchmarkReport
+      ? "color-scheme:dark;color:#e6edf1;font-family:'SF Mono',Menlo,'PingFang SC','Hiragino Sans GB',monospace;"
+      : ""
     let cardStyle = isCheckPlaceReport
-      ? "display:inline-block;margin:0;padding:14px 16px;background:#20252e;box-sizing:border-box;line-height:0;"
-      : "display:inline-block;margin:0;padding:0;background:transparent;line-height:0;"
+      ? "display:inline-block;margin:0;padding:14px 16px;background:#20252e;box-sizing:border-box;line-height:0;\(reportTypographyFallback)"
+      : "display:inline-block;margin:0;padding:0;background:transparent;line-height:0;\(reportTypographyFallback)"
     // 对 check.place 报告把内部纯黑底统一替换为与截图一致的柔和深岩灰底色 #20252e
     if isCheckPlaceReport {
       svgText = svgText.replacingOccurrences(
@@ -3279,6 +3784,11 @@ private final class NSSvgWebSnapshotRenderer: NSObject {
         html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
         #root { \(cardStyle) }
         svg { display: block; }
+        *, *::before, *::after {
+          animation-delay: -60s !important;
+          animation-play-state: paused !important;
+          transition: none !important;
+        }
       </style>
     </head>
     <body><div id="root">\(svgText)</div></body>
@@ -3291,11 +3801,11 @@ private final class NSSvgWebSnapshotRenderer: NSObject {
       userAgent: userAgent
     )
 
-    guard let pngData = snapshot.pngData() else {
+    guard Self.imageHasVisiblePixels(snapshot), let pngData = snapshot.pngData() else {
       throw NSError(
         domain: "NSSvgWebSnapshotRenderer",
         code: -3,
-        userInfo: [NSLocalizedDescriptionKey: "SVG 快照编码失败"]
+        userInfo: [NSLocalizedDescriptionKey: "SVG 快照为空或编码失败"]
       )
     }
 
@@ -3311,6 +3821,31 @@ private final class NSSvgWebSnapshotRenderer: NSObject {
       "width": pxW,
       "height": pxH,
     ]
+  }
+
+  fileprivate static func imageHasVisiblePixels(_ image: UIImage) -> Bool {
+    guard let cgImage = image.cgImage else { return false }
+    let sampleW = min(max(cgImage.width, 1), 64)
+    let sampleH = min(max(cgImage.height, 1), 64)
+    var buf = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+    guard let ctx = CGContext(
+      data: &buf,
+      width: sampleW,
+      height: sampleH,
+      bitsPerComponent: 8,
+      bytesPerRow: sampleW * 4,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+      return true
+    }
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+    for i in stride(from: 3, to: buf.count, by: 4) {
+      if buf[i] > 32 {
+        return true
+      }
+    }
+    return false
   }
 }
 
@@ -3344,6 +3879,8 @@ private final class NSSvgSingleLoadJob: NSObject, WKNavigationDelegate {
           && !($0 is NSPrivacyShieldWindow)
           && !($0 is NSLaunchAuroraWindow)
       }
+    // 保持 alpha = 1.0 并挂载于窗口最底层（与 NSTerminalSnapshotRenderer 一致），
+    // 严禁设置 webView.alpha = 0.01（iOS 26/27 下 takeSnapshot 会将 1% 透明度写入 PNG Alpha 通道导致整张报告被浅色底遮罩覆盖）
     hostWindow?.insertSubview(webView, at: 0)
     defer {
       webView.navigationDelegate = nil
@@ -3367,9 +3904,62 @@ private final class NSSvgSingleLoadJob: NSObject, WKNavigationDelegate {
       }
     }
 
-    // 等待 WebFont (如 xyBarMono.woff) 就绪并测量 #root 精确尺寸
+    // 快进所有 SMIL / CSS 入场动画至最终定格帧（解决如 432199.xyz/card.svg 等带 0->3s 渐显与数字滚轮动画的 VPS 剩余价值 SVG 在 60ms 截图时仍处于 opacity:0 空白帧的问题），等待 WebFont 就绪并测量 #root 精确尺寸
     let measureJS = """
     (async () => {
+      try {
+        const svgs = document.querySelectorAll('svg');
+        for (const svg of svgs) {
+          const animNodes = Array.from(svg.querySelectorAll('animate, animateTransform, set'));
+          for (const el of animNodes) {
+            const rep = (el.getAttribute('repeatCount') || '').trim().toLowerCase();
+            if (rep === 'indefinite') {
+              el.remove();
+              continue;
+            }
+            const tag = el.tagName.toLowerCase();
+            const fillMode = (el.getAttribute('fill') || '').trim().toLowerCase();
+            if (fillMode !== 'freeze' && tag !== 'set') {
+              continue;
+            }
+            const parent = el.parentElement;
+            if (!parent) continue;
+            let finalVal = null;
+            const rawValues = el.getAttribute('values');
+            if (rawValues !== null) {
+              const parts = rawValues.split(';').map((s) => s.trim()).filter((s) => s.length > 0);
+              if (parts.length > 0) finalVal = parts[parts.length - 1];
+            } else if (el.hasAttribute('to')) {
+              finalVal = (el.getAttribute('to') || '').trim();
+            }
+            if (finalVal === null) continue;
+            if (tag === 'animatetransform') {
+              const tType = (el.getAttribute('type') || 'translate').trim();
+              const formatted = tType + '(' + finalVal + ')';
+              const additive = (el.getAttribute('additive') || '').trim().toLowerCase();
+              const prev = parent.getAttribute('transform');
+              if (additive === 'sum' && prev) {
+                parent.setAttribute('transform', prev + ' ' + formatted);
+              } else {
+                parent.setAttribute('transform', formatted);
+              }
+              el.remove();
+            } else {
+              const attrName = (el.getAttribute('attributeName') || '').trim();
+              if (attrName) {
+                parent.setAttribute(attrName, finalVal);
+                el.remove();
+              }
+            }
+          }
+          if (typeof svg.setCurrentTime === 'function') {
+            svg.setCurrentTime(30);
+          }
+          if (typeof svg.pauseAnimations === 'function') {
+            svg.pauseAnimations();
+          }
+        }
+      } catch (_) {}
       try {
         if (document.fonts && document.fonts.ready) {
           await Promise.race([
@@ -3397,32 +3987,112 @@ private final class NSSvgSingleLoadJob: NSObject, WKNavigationDelegate {
       let h = CGFloat(dims[1].doubleValue)
       if w > 4, h > 4 {
         targetW = min(max(w, 16), 2400)
-        targetH = min(max(h, 16), 6000)
+        targetH = min(max(h, 16), 16000)
       }
     }
 
     webView.frame = CGRect(x: 0, y: 0, width: targetW, height: targetH)
     webView.layoutIfNeeded()
-    try? await Task.sleep(nanoseconds: 60_000_000)
+    _ = try? await webView.callAsyncJavaScript(
+      "await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+      arguments: [:],
+      in: nil,
+      contentWorld: .page
+    )
+    try? await Task.sleep(nanoseconds: 40_000_000)
 
-    let snapConfig = WKSnapshotConfiguration()
-    snapConfig.rect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
-    snapConfig.snapshotWidth = NSNumber(value: Double(min(targetW, 1080)))
-    snapConfig.afterScreenUpdates = true
+    let screenScale = max(Double(hostWindow?.screen.scale ?? UIScreen.main.scale), 1.0)
+    // WKSnapshotConfiguration.snapshotWidth 单位为 point（输出像素 = snapshotWidth * screenScale），
+    // 按 2x 高清且上限 1600px 计算并按 640pt 高度分片截图拼接，避免超长回程路由 SVG 单次分配超大位图失败回退 CoreSVG
+    let desiredPixelWidth = min(max(Double(targetW) * 2.0, Double(targetW)), 1600.0)
+    let snapshotPointWidth = NSNumber(value: desiredPixelWidth / screenScale)
 
-    return try await withCheckedThrowingContinuation { (snapCont: CheckedContinuation<UIImage, Error>) in
-      webView.takeSnapshot(with: snapConfig) { image, error in
-        if let image {
-          snapCont.resume(returning: image)
-        } else {
-          snapCont.resume(throwing: error ?? NSError(
-            domain: "NSSvgSingleLoadJob",
-            code: -11,
-            userInfo: [NSLocalizedDescriptionKey: "SVG 截图生成失败"]
-          ))
+    let sliceStep: CGFloat = 640
+    var slices: [CGImage] = []
+    var sliceY: CGFloat = 0
+    while sliceY < targetH {
+      let sliceH = min(sliceStep, targetH - sliceY)
+      let snapConfig = WKSnapshotConfiguration()
+      snapConfig.rect = CGRect(x: 0, y: sliceY, width: targetW, height: sliceH)
+      snapConfig.snapshotWidth = snapshotPointWidth
+      snapConfig.afterScreenUpdates = true
+
+      let sliceImage: UIImage = try await withCheckedThrowingContinuation { (snapCont: CheckedContinuation<UIImage, Error>) in
+        webView.takeSnapshot(with: snapConfig) { image, error in
+          if let image {
+            snapCont.resume(returning: image)
+          } else {
+            snapCont.resume(throwing: error ?? NSError(
+              domain: "NSSvgSingleLoadJob",
+              code: -11,
+              userInfo: [NSLocalizedDescriptionKey: "SVG 截图生成失败"]
+            ))
+          }
         }
       }
+      guard let cgSlice = sliceImage.cgImage else {
+        throw NSError(
+          domain: "NSSvgSingleLoadJob",
+          code: -11,
+          userInfo: [NSLocalizedDescriptionKey: "SVG 分片位图为空"]
+        )
+      }
+      if slices.isEmpty && targetH <= sliceStep {
+        return sliceImage
+      }
+      slices.append(cgSlice)
+      sliceY += sliceStep
     }
+
+    guard let firstSlice = slices.first else {
+      throw NSError(
+        domain: "NSSvgSingleLoadJob",
+        code: -11,
+        userInfo: [NSLocalizedDescriptionKey: "SVG 截图生成失败"]
+      )
+    }
+    let rawPixelW = Double(firstSlice.width)
+    let rawPixelH = slices.reduce(0.0) { $0 + Double($1.height) }
+    let mergeScale = min(
+      1.0,
+      sqrt(16_000_000.0 / max(rawPixelW * rawPixelH, 1.0)),
+      16_384.0 / max(rawPixelW, rawPixelH, 1.0)
+    )
+    let outW = max(1, Int(floor(rawPixelW * mergeScale)))
+    let outH = max(1, Int(floor(rawPixelH * mergeScale)))
+    guard let context = CGContext(
+      data: nil,
+      width: outW,
+      height: outH,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+      throw NSError(
+        domain: "NSSvgSingleLoadJob",
+        code: -12,
+        userInfo: [NSLocalizedDescriptionKey: "SVG 拼接画布创建失败"]
+      )
+    }
+    var accSourceY: Double = 0
+    for slice in slices {
+      let top = Int((accSourceY / rawPixelH * Double(outH)).rounded())
+      accSourceY += Double(slice.height)
+      let bottom = Int((accSourceY / rawPixelH * Double(outH)).rounded())
+      context.draw(
+        slice,
+        in: CGRect(x: 0, y: outH - bottom, width: outW, height: max(1, bottom - top))
+      )
+    }
+    guard let mergedCG = context.makeImage() else {
+      throw NSError(
+        domain: "NSSvgSingleLoadJob",
+        code: -12,
+        userInfo: [NSLocalizedDescriptionKey: "SVG 拼接输出失败"]
+      )
+    }
+    return UIImage(cgImage: mergedCG, scale: CGFloat(screenScale), orientation: .up)
   }
 
   private func finish(with result: Result<Void, Error>) {
@@ -3648,6 +4318,25 @@ private final class NSAvatarWebCanvasRasterizer: NSObject, WKNavigationDelegate 
   private var readyTask: Task<WKWebView, Error>?
   private var loadContinuation: CheckedContinuation<Void, Error>?
   private var loadSettled = false
+  private var serialQueueTail: Task<Void, Never>?
+
+  private func runSerialized<T>(_ operation: @MainActor @escaping () async throws -> T) async throws -> T {
+    let previous = serialQueueTail
+    var releaseQueue: (() -> Void)?
+    let gate = Task<Void, Never> { @MainActor in
+      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        releaseQueue = { cont.resume() }
+      }
+    }
+    serialQueueTail = gate
+    if let previous {
+      await previous.value
+    }
+    defer {
+      releaseQueue?()
+    }
+    return try await operation()
+  }
 
   private func ensureWebView(userAgent: String) async throws -> WKWebView {
     if let readyTask {
@@ -3742,6 +4431,92 @@ private final class NSAvatarWebCanvasRasterizer: NSObject, WKNavigationDelegate 
   }
 
   private func rasterizeViaCanvas(svgText: String, side: Int, userAgent: String) async throws -> Data? {
+    return try await runSerialized { [self] in
+      let wv = try await self.ensureWebView(userAgent: userAgent)
+      let jsBody = """
+      const parseAsSvg = (raw) => {
+        const xmlDoc = new DOMParser().parseFromString(raw, 'image/svg+xml');
+        if (!xmlDoc.querySelector('parsererror') && xmlDoc.documentElement && xmlDoc.documentElement.tagName.toLowerCase() === 'svg') {
+          return xmlDoc.documentElement;
+        }
+        const htmlDoc = new DOMParser().parseFromString('<!doctype html><html><body>' + raw + '</body></html>', 'text/html');
+        return htmlDoc.querySelector('svg');
+      };
+      const svgEl = parseAsSvg(svgText);
+      if (!svgEl) return '';
+      if (!svgEl.getAttribute('viewBox')) {
+        const rawW = parseFloat(svgEl.getAttribute('width') || '');
+        const rawH = parseFloat(svgEl.getAttribute('height') || '');
+        if (Number.isFinite(rawW) && rawW > 0 && Number.isFinite(rawH) && rawH > 0) {
+          svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
+        }
+      }
+      if (!svgEl.getAttribute('preserveAspectRatio')) {
+        svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      }
+      svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      svgEl.setAttribute('width', String(side));
+      svgEl.setAttribute('height', String(side));
+      const serialized = new XMLSerializer().serializeToString(svgEl);
+      const dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
+      const img = new Image();
+      img.decoding = 'sync';
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('svg-decode-timeout')), 4000);
+        img.onload = () => { clearTimeout(timer); resolve(true); };
+        img.onerror = (err) => { clearTimeout(timer); reject(err || new Error('svg-img-error')); };
+        img.src = dataUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = side;
+      canvas.height = side;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.clearRect(0, 0, side, side);
+      const iw = img.naturalWidth > 0 ? img.naturalWidth : side;
+      const ih = img.naturalHeight > 0 ? img.naturalHeight : side;
+      const fitScale = Math.min(side / iw, side / ih);
+      const dw = Math.round(iw * fitScale);
+      const dh = Math.round(ih * fitScale);
+      const dx = Math.round((side - dw) * 0.5);
+      const dy = Math.round((side - dh) * 0.5);
+      ctx.drawImage(img, dx, dy, dw, dh);
+      return canvas.toDataURL('image/png');
+      """
+
+      guard let dataUrlString = try await wv.callAsyncJavaScript(
+        jsBody,
+        arguments: ["svgText": svgText, "side": side],
+        in: nil,
+        contentWorld: .page
+      ) as? String else {
+        return nil
+      }
+
+      let prefix = "data:image/png;base64,"
+      guard dataUrlString.hasPrefix(prefix) else {
+        return nil
+      }
+      let base64Part = String(dataUrlString.dropFirst(prefix.count))
+      return Data(base64Encoded: base64Part, options: .ignoreUnknownCharacters)
+    }
+  }
+
+  func rasterizeProportional(
+    svgText: String,
+    maxSide: Int,
+    userAgent: String
+  ) async throws -> (pngData: Data, width: Int, height: Int)? {
+    return try await runSerialized { [self] in
+      try await self.rasterizeProportionalImpl(svgText: svgText, maxSide: maxSide, userAgent: userAgent)
+    }
+  }
+
+  private func rasterizeProportionalImpl(
+    svgText: String,
+    maxSide: Int,
+    userAgent: String
+  ) async throws -> (pngData: Data, width: Int, height: Int)? {
     let wv = try await ensureWebView(userAgent: userAgent)
     let jsBody = """
     const parseAsSvg = (raw) => {
@@ -3753,52 +4528,138 @@ private final class NSAvatarWebCanvasRasterizer: NSObject, WKNavigationDelegate 
       return htmlDoc.querySelector('svg');
     };
     const svgEl = parseAsSvg(svgText);
-    if (!svgEl) return '';
-    if (!svgEl.getAttribute('viewBox')) {
-      const rawW = parseFloat(svgEl.getAttribute('width') || '');
-      const rawH = parseFloat(svgEl.getAttribute('height') || '');
-      if (Number.isFinite(rawW) && rawW > 0 && Number.isFinite(rawH) && rawH > 0) {
-        svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
+    if (!svgEl) return null;
+
+    // 烘焙所有 SMIL <animate> / <animateTransform> / <set> 到最终完成帧并移除动画节点，确保 new Image() 解码出完整静止画面
+    const animNodes = Array.from(svgEl.querySelectorAll('animate, animateTransform, animateMotion, set'));
+    for (const el of animNodes) {
+      const rep = (el.getAttribute('repeatCount') || '').trim().toLowerCase();
+      if (rep === 'indefinite') {
+        el.remove();
+        continue;
       }
+      const tag = el.tagName.toLowerCase();
+      const fillMode = (el.getAttribute('fill') || '').trim().toLowerCase();
+      if (fillMode === 'freeze' || tag === 'set') {
+        const parent = el.parentElement;
+        if (parent) {
+          let finalVal = null;
+          const rawValues = el.getAttribute('values');
+          if (rawValues !== null) {
+            const parts = rawValues.split(';').map((s) => s.trim()).filter((s) => s.length > 0);
+            if (parts.length > 0) finalVal = parts[parts.length - 1];
+          } else if (el.hasAttribute('to')) {
+            finalVal = (el.getAttribute('to') || '').trim();
+          }
+          if (finalVal !== null) {
+            if (tag === 'animatetransform') {
+              const tType = (el.getAttribute('type') || 'translate').trim();
+              const formatted = tType + '(' + finalVal + ')';
+              const additive = (el.getAttribute('additive') || '').trim().toLowerCase();
+              const prev = parent.getAttribute('transform');
+              if (additive === 'sum' && prev) {
+                parent.setAttribute('transform', prev + ' ' + formatted);
+              } else {
+                parent.setAttribute('transform', formatted);
+              }
+            } else {
+              const attrName = (el.getAttribute('attributeName') || '').trim();
+              if (attrName) {
+                parent.setAttribute(attrName, finalVal);
+              }
+            }
+          }
+        }
+      }
+      el.remove();
     }
+
+    const rawWAttr = (svgEl.getAttribute('width') || '').trim();
+    const rawHAttr = (svgEl.getAttribute('height') || '').trim();
+    if (
+      (rawWAttr && /[a-z%]/i.test(rawWAttr.replace(/px$/i, ''))) ||
+      (rawHAttr && /[a-z%]/i.test(rawHAttr.replace(/px$/i, '')))
+    ) {
+      return null;
+    }
+    let natW = parseFloat(rawWAttr);
+    let natH = parseFloat(rawHAttr);
+    const vb = (svgEl.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+    if ((!Number.isFinite(natW) || natW <= 0 || !Number.isFinite(natH) || natH <= 0) && vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+      natW = vb[2];
+      natH = vb[3];
+    }
+    if (!Number.isFinite(natW) || natW <= 0) natW = 560;
+    if (!Number.isFinite(natH) || natH <= 0) natH = 400;
+    if (!svgEl.getAttribute('viewBox')) {
+      svgEl.setAttribute('viewBox', `0 0 ${natW} ${natH}`);
+    }
+
+    const scale = Math.min(2, maxSide / Math.max(natW, natH, 1));
+    const outW = Math.max(16, Math.round(natW * scale));
+    const outH = Math.max(16, Math.round(natH * scale));
+
     svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    svgEl.setAttribute('width', String(side));
-    svgEl.setAttribute('height', String(side));
+    svgEl.setAttribute('width', String(outW));
+    svgEl.setAttribute('height', String(outH));
+
     const serialized = new XMLSerializer().serializeToString(svgEl);
     const dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
     const img = new Image();
     img.decoding = 'sync';
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('svg-decode-timeout')), 4000);
+      const timer = setTimeout(() => reject(new Error('svg-decode-timeout')), 5000);
       img.onload = () => { clearTimeout(timer); resolve(true); };
       img.onerror = (err) => { clearTimeout(timer); reject(err || new Error('svg-img-error')); };
       img.src = dataUrl;
     });
+
     const canvas = document.createElement('canvas');
-    canvas.width = side;
-    canvas.height = side;
+    canvas.width = outW;
+    canvas.height = outH;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-    ctx.clearRect(0, 0, side, side);
-    ctx.drawImage(img, 0, 0, side, side);
-    return canvas.toDataURL('image/png');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, outW, outH);
+    ctx.drawImage(img, 0, 0, outW, outH);
+
+    // 抽样检查确保非全透明空画布
+    const sample = ctx.getImageData(0, 0, Math.min(outW, 120), Math.min(outH, 120)).data;
+    let visible = false;
+    for (let i = 3; i < sample.length; i += 16) {
+      if (sample[i] > 2) { visible = true; break; }
+    }
+    if (!visible) {
+      const midSample = ctx.getImageData(Math.floor(outW * 0.25), Math.floor(outH * 0.25), Math.max(1, Math.min(80, Math.floor(outW * 0.5))), Math.max(1, Math.min(80, Math.floor(outH * 0.5)))).data;
+      for (let i = 3; i < midSample.length; i += 16) {
+        if (midSample[i] > 2) { visible = true; break; }
+      }
+    }
+    if (!visible) return null;
+
+    return { dataUrl: canvas.toDataURL('image/png'), width: outW, height: outH };
     """
 
-    guard let dataUrlString = try await wv.callAsyncJavaScript(
+    guard let dict = try await wv.callAsyncJavaScript(
       jsBody,
-      arguments: ["svgText": svgText, "side": side],
+      arguments: ["svgText": svgText, "maxSide": maxSide],
       in: nil,
       contentWorld: .page
-    ) as? String else {
+    ) as? [String: Any],
+    let dataUrlString = dict["dataUrl"] as? String,
+    let outW = dict["width"] as? Int,
+    let outH = dict["height"] as? Int else {
       return nil
     }
 
     let prefix = "data:image/png;base64,"
-    guard dataUrlString.hasPrefix(prefix) else {
+    guard dataUrlString.hasPrefix(prefix),
+          let pngData = Data(
+            base64Encoded: String(dataUrlString.dropFirst(prefix.count)),
+            options: .ignoreUnknownCharacters
+          ) else {
       return nil
     }
-    let base64Part = String(dataUrlString.dropFirst(prefix.count))
-    return Data(base64Encoded: base64Part, options: .ignoreUnknownCharacters)
+    return (pngData: pngData, width: outW, height: outH)
   }
 
   private func finishInitialLoad(with result: Result<Void, Error>) {
@@ -4191,8 +5052,10 @@ private final class NSLaunchAuroraWindow: UIWindow {}
 
 private actor NSLaunchAccountAvatarStore {
   static let shared = NSLaunchAccountAvatarStore()
+  private static let fileAccessLock = NSLock()
 
   private static let usernameKey = "__ns2_launch_username"
+  private static let uidKey = "__ns2_launch_uid"
   private static let avatarUrlKey = "__ns2_launch_avatar_url"
   private static let avatarCheckedAtKey = "__ns2_launch_avatar_checked_at"
   private static let avatarEtagKey = "__ns2_launch_avatar_etag"
@@ -4239,12 +5102,18 @@ private actor NSLaunchAccountAvatarStore {
     return nil
   }
 
-  /// 动态基于当前沙盒容器的 `Application Support/nodedock-uploaded-avatars/` 查找保护期内的新上传头像。
-  /// 严禁依赖跨版本可能失效的旧容器 UUID 绝对路径。
+  /// 动态基于当前沙盒容器的 `Application Support/nodedock-uploaded-avatars/` 查找指定 `targetUid` 在保护期内的新上传头像。
+  /// 严禁无 `uid` 扫描任意文件，避免多账号切换后启动屏或头像串用其他账号刚上传的图片。
   nonisolated static func resolveActiveLocalUploadedAvatarURL(
-    forUid targetUid: Int? = nil,
+    forUid targetUid: Int,
     nowSec: TimeInterval = Date().timeIntervalSince1970
   ) -> URL? {
+    guard targetUid > 0 else {
+      return nil
+    }
+    fileAccessLock.lock()
+    defer { fileAccessLock.unlock() }
+
     let dir = uploadedAvatarsDirURL
     guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
       return nil
@@ -4262,12 +5131,22 @@ private actor NSLaunchAccountAvatarStore {
             let stampMs = Int64(parts[2]) else {
         continue
       }
-      if let targetUid, fileUid != targetUid {
-        continue
-      }
       let ageSec = nowSec - (TimeInterval(stampMs) / 1000.0)
       if ageSec > localUploadProtectionDuration {
         try? FileManager.default.removeItem(at: file)
+        continue
+      }
+      if fileUid != targetUid {
+        continue
+      }
+      guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+            let fileSize = attrs[.size] as? Int else {
+        continue
+      }
+      if fileSize <= 64 {
+        if ageSec > 10 {
+          try? FileManager.default.removeItem(at: file)
+        }
         continue
       }
       if stampMs >= bestStampMs {
@@ -4278,8 +5157,30 @@ private actor NSLaunchAccountAvatarStore {
     return bestURL
   }
 
+  nonisolated static func dropLocalUploadedAvatars(forUid targetUid: Int) {
+    guard targetUid > 0 else { return }
+    fileAccessLock.lock()
+    defer { fileAccessLock.unlock() }
+
+    let dir = uploadedAvatarsDirURL
+    if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+      let prefix = "avatar-\(targetUid)-"
+      for file in files where file.lastPathComponent.hasPrefix(prefix) {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+    let storedUid = UserDefaults.standard.integer(forKey: uidKey)
+    if storedUid == targetUid {
+      UserDefaults.standard.removeObject(forKey: localOverrideUntilKey)
+      UserDefaults.standard.removeObject(forKey: localOverrideUserKey)
+      UserDefaults.standard.removeObject(forKey: avatarUrlKey)
+      UserDefaults.standard.removeObject(forKey: avatarCheckedAtKey)
+      UserDefaults.standard.removeObject(forKey: avatarEtagKey)
+    }
+  }
+
   nonisolated static func resolveActiveLocalUploadedAvatarURL(forAvatarUrlString urlString: String) -> URL? {
-    guard let uid = extractAvatarUid(from: urlString) else { return nil }
+    guard let uid = extractAvatarUid(from: urlString), uid > 0 else { return nil }
     return resolveActiveLocalUploadedAvatarURL(forUid: uid)
   }
 
@@ -4288,8 +5189,15 @@ private actor NSLaunchAccountAvatarStore {
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let username = (rawName?.isEmpty == false) ? rawName : nil
     var image: UIImage? = nil
-    if username != nil {
-      if let activeOverride = resolveActiveLocalUploadedAvatarURL(),
+    if let username {
+      let storedUid = UserDefaults.standard.integer(forKey: uidKey)
+      let storedUrl = UserDefaults.standard.string(forKey: avatarUrlKey) ?? ""
+      let activeUid = storedUid > 0 ? storedUid : (extractAvatarUid(from: storedUrl) ?? 0)
+      let overrideUser = UserDefaults.standard.string(forKey: localOverrideUserKey) ?? ""
+      let canUseLocalUpload = activeUid > 0 && (overrideUser.isEmpty || overrideUser == username.lowercased())
+
+      if canUseLocalUpload,
+         let activeOverride = resolveActiveLocalUploadedAvatarURL(forUid: activeUid),
          let data = try? Data(contentsOf: activeOverride),
          let img = UIImage(data: data) {
         image = img
@@ -4318,21 +5226,22 @@ private actor NSLaunchAccountAvatarStore {
       )
     }
 
-    let dir = Self.uploadedAvatarsDirURL
-    if !FileManager.default.fileExists(atPath: dir.path) {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    }
-    if let existingFiles = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-      let prefix = "avatar-\(uid)-"
-      for file in existingFiles where file.lastPathComponent.hasPrefix(prefix) {
-        try? FileManager.default.removeItem(at: file)
-      }
-    }
-
     let stamp = Int64(Date().timeIntervalSince1970 * 1000)
+    let dir = Self.uploadedAvatarsDirURL
     let persistedURL = dir.appendingPathComponent("avatar-\(uid)-\(stamp).png")
-    try pngData.write(to: persistedURL, options: .atomic)
-    try pngData.write(to: Self.avatarFileURL, options: .atomic)
+    try Self.fileAccessLock.withLock {
+      if !FileManager.default.fileExists(atPath: dir.path) {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      }
+      if let existingFiles = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+        let prefix = "avatar-\(uid)-"
+        for file in existingFiles where file.lastPathComponent.hasPrefix(prefix) {
+          try? FileManager.default.removeItem(at: file)
+        }
+      }
+      try pngData.write(to: persistedURL, options: .atomic)
+      try pngData.write(to: Self.avatarFileURL, options: .atomic)
+    }
 
     let canonicalVersionedUrl = "https://www.nodeseek.com/avatar/\(uid).png?v=\(stamp)"
     let now = Date().timeIntervalSince1970
@@ -4340,6 +5249,7 @@ private actor NSLaunchAccountAvatarStore {
       UserDefaults.standard.set(cleanName, forKey: Self.usernameKey)
       UserDefaults.standard.set(cleanName.lowercased(), forKey: Self.localOverrideUserKey)
     }
+    UserDefaults.standard.set(uid, forKey: Self.uidKey)
     UserDefaults.standard.set(canonicalVersionedUrl, forKey: Self.avatarUrlKey)
     UserDefaults.standard.set(now, forKey: Self.avatarCheckedAtKey)
     UserDefaults.standard.set(now + Self.localUploadProtectionDuration, forKey: Self.localOverrideUntilKey)
@@ -4358,10 +5268,11 @@ private actor NSLaunchAccountAvatarStore {
     return persistedURL.absoluteString
   }
 
-  func sync(username: String?, avatarUrlString: String?, userAgent: String, forceRefresh: Bool = false) async {
+  func sync(username: String?, uid: Int? = nil, avatarUrlString: String?, userAgent: String, forceRefresh: Bool = false) async {
     let cleanName = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     guard !cleanName.isEmpty else {
       UserDefaults.standard.removeObject(forKey: Self.usernameKey)
+      UserDefaults.standard.removeObject(forKey: Self.uidKey)
       UserDefaults.standard.removeObject(forKey: Self.avatarUrlKey)
       UserDefaults.standard.removeObject(forKey: Self.avatarCheckedAtKey)
       UserDefaults.standard.removeObject(forKey: Self.avatarEtagKey)
@@ -4369,28 +5280,44 @@ private actor NSLaunchAccountAvatarStore {
       UserDefaults.standard.removeObject(forKey: Self.localOverrideUserKey)
       try? FileManager.default.removeItem(at: Self.avatarFileURL)
       try? FileManager.default.removeItem(at: Self.legacyCachesAvatarFileURL)
-      try? FileManager.default.removeItem(at: Self.uploadedAvatarsDirURL)
       await MainActor.run {
         NSLaunchAuroraWindowManager.shared.updateLiveAccount(username: nil, avatar: nil)
       }
       return
     }
 
-    UserDefaults.standard.set(cleanName, forKey: Self.usernameKey)
-    let existing = Self.loadCachedSnapshot()
-    await MainActor.run {
-      NSLaunchAuroraWindowManager.shared.updateLiveAccount(
-        username: cleanName,
-        avatar: existing.avatar
-      )
+    let cleanUrl = avatarUrlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let explicitUid = (uid ?? 0) > 0 ? uid! : 0
+    let urlUid = Self.extractAvatarUid(from: cleanUrl) ?? 0
+    let targetUid = explicitUid > 0 ? explicitUid : urlUid
+
+    let prevName = UserDefaults.standard.string(forKey: Self.usernameKey)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let prevUid = UserDefaults.standard.integer(forKey: Self.uidKey)
+    let isAccountSwitch =
+      (!prevName.isEmpty && prevName.lowercased() != cleanName.lowercased()) ||
+      (prevUid > 0 && targetUid > 0 && prevUid != targetUid)
+
+    if isAccountSwitch {
+      UserDefaults.standard.removeObject(forKey: Self.avatarUrlKey)
+      UserDefaults.standard.removeObject(forKey: Self.avatarCheckedAtKey)
+      UserDefaults.standard.removeObject(forKey: Self.avatarEtagKey)
+      UserDefaults.standard.removeObject(forKey: Self.localOverrideUntilKey)
+      UserDefaults.standard.removeObject(forKey: Self.localOverrideUserKey)
+      try? FileManager.default.removeItem(at: Self.avatarFileURL)
+      try? FileManager.default.removeItem(at: Self.legacyCachesAvatarFileURL)
     }
 
-    let cleanUrl = avatarUrlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !cleanUrl.isEmpty else { return }
+    UserDefaults.standard.set(cleanName, forKey: Self.usernameKey)
+    if targetUid > 0 {
+      UserDefaults.standard.set(targetUid, forKey: Self.uidKey)
+    } else if isAccountSwitch {
+      UserDefaults.standard.removeObject(forKey: Self.uidKey)
+    }
 
-    // 优先检查当前沙盒容器 `Application Support/nodedock-uploaded-avatars/` 下是否有 24 小时内新上传的头像
-    let targetUid = Self.extractAvatarUid(from: cleanUrl)
-    if let activeLocalURL = Self.resolveActiveLocalUploadedAvatarURL(forUid: targetUid),
+    // 优先检查当前账号 `targetUid` 在沙盒容器 `Application Support/nodedock-uploaded-avatars/` 下是否有 24 小时内新上传的头像
+    if targetUid > 0,
+       let activeLocalURL = Self.resolveActiveLocalUploadedAvatarURL(forUid: targetUid),
        let localData = try? Data(contentsOf: activeLocalURL),
        let localImg = UIImage(data: localData),
        localImg.size.width > 1 {
@@ -4403,6 +5330,16 @@ private actor NSLaunchAccountAvatarStore {
       }
       return
     }
+
+    let existing = isAccountSwitch ? (username: Optional(cleanName), avatar: nil) : Self.loadCachedSnapshot()
+    await MainActor.run {
+      NSLaunchAuroraWindowManager.shared.updateLiveAccount(
+        username: cleanName,
+        avatar: existing.avatar
+      )
+    }
+
+    guard !cleanUrl.isEmpty else { return }
 
     guard let remoteURL = URL(string: cleanUrl), !remoteURL.isFileURL else { return }
 

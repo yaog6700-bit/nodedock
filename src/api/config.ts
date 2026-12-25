@@ -148,7 +148,9 @@ export function buildNodeSeekListPath(
   } else {
     const resolved = slug === 'df' ? 'dev' : slug;
     basePath =
-      normalizedPage > 1 ? `/categories/${resolved}/page-${normalizedPage}` : `/categories/${resolved}`;
+      normalizedPage > 1
+        ? `/categories/${resolved}/page-${normalizedPage}`
+        : `/categories/${resolved}`;
   }
 
   return `${basePath}?sortBy=${sortBy}`;

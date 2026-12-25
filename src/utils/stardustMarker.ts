@@ -33,8 +33,7 @@ export interface StardustReceipt {
 const CODE_OR_HTML_CODE_REGEX =
   /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>/gi;
 
-const STARDUST_URL_CANDIDATE_REGEX =
-  /nsapp:\/\/stardust-receive\?[^\s"'<>)\]`]+/gi;
+const STARDUST_URL_CANDIDATE_REGEX = /nsapp:\/\/stardust-receive\?[^\s"'<>)\]`]+/gi;
 
 const STRIP_STARDUST_TOKEN_REGEX =
   /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>)|<a\b[^>]*\b(?:data-href|href)\s*=\s*["']nsapp:\/\/stardust-receive\?[^"']+["'][^>]*>[\s\S]*?<\/a>|\[([^\]]*)\]\(\s*<?nsapp:\/\/stardust-receive\?[^)\s>]+>?\s*\)|<nsapp:\/\/stardust-receive\?[^>\s]+>|nsapp:\/\/stardust-receive\?[^\s"'<>)\]`]+/gi;
@@ -63,10 +62,7 @@ function parseStrictBoolean(value: string | null): boolean | null {
   return null;
 }
 
-function buildNodeSeekWebQueryUrl(
-  path: string,
-  entries: readonly [string, string][],
-): string {
+function buildNodeSeekWebQueryUrl(path: string, entries: readonly [string, string][]): string {
   const params = new URLSearchParams();
   for (const [k, v] of entries) {
     params.append(k, v);

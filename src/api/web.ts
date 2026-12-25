@@ -39,7 +39,7 @@ import {
   type ParsedNodeSeekPostPage,
 } from '@/api/parsers';
 import { parseMemberProfileDetail } from '@/utils/accountParsers';
-import { recordCachedMemberMeta } from '@/store/memberMetaCache';
+import { getCachedMemberMeta, recordCachedMemberMeta } from '@/store/memberMetaCache';
 import type {
   EditReplyParams,
   EditTopicParams,
@@ -57,7 +57,10 @@ import type {
   TopicDetail,
   TopicSummary,
 } from '@/api/types';
+import { recordClientBadgeUser } from '@/store/clientBadgeStore';
+import { getDevicePrefs } from '@/store/devicePrefs';
 import { getPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { appendClientBadgeStamp, stripClientBadgeStamp } from '@/utils/clientBadgeStamp';
 import {
   editNodeSeekContentViaWebView,
   fetchNodeSeekJsonViaWebView,
@@ -114,8 +117,7 @@ export interface TwoStepSigninParams {
 }
 
 export type TwoStepSigninResult =
-  | { ok: true; session: WebSessionIdentity }
-  | { ok: false; message: string; nextOnce?: string };
+  { ok: true; session: WebSessionIdentity } | { ok: false; message: string; nextOnce?: string };
 
 export interface TopicActionState {
   once?: string;
@@ -185,6 +187,7 @@ export function invalidatePostPageCache(topicId?: number) {
   if (topicId === undefined) {
     postPageCache.clear();
     postPageNoCacheUntil.clear();
+    cachedRssEntry = null;
     return;
   }
   postPageNoCacheUntil.set(topicId, Date.now() + 10_000);
@@ -196,20 +199,51 @@ export function invalidatePostPageCache(topicId?: number) {
   }
 }
 
+function createWebAbortError(): Error {
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+/**
+ * 共享缓存请求不绑定单个调用方的 AbortSignal，防止其中一个并发调用方取消时拖死其他共享调用方；
+ * 每个调用方在返回层独立监听自身的 signal。
+ */
+function withCallerAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(createWebAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(createWebAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (res) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** RSS 短时缓存（避免游客模式下多个 Tab 同时拉取 RSS） */
 let cachedRssEntry: { expiresAt: number; promise: Promise<TopicSummary[]> } | null = null;
 
 async function fetchRssTopicsCached(signal?: AbortSignal): Promise<TopicSummary[]> {
   if (signal?.aborted) {
-    const err = new Error('The operation was aborted.');
-    err.name = 'AbortError';
-    throw err;
+    throw createWebAbortError();
   }
   const now = Date.now();
   if (cachedRssEntry && cachedRssEntry.expiresAt > now) {
-    return cachedRssEntry.promise;
+    return withCallerAbort(cachedRssEntry.promise, signal);
   }
-  const promise = requestNodeSeekRss(undefined, signal)
+  const promise = requestNodeSeekRss()
     .then((xml) => parseNodeSeekRssXml(xml))
     .catch((err) => {
       cachedRssEntry = null;
@@ -219,7 +253,7 @@ async function fetchRssTopicsCached(signal?: AbortSignal): Promise<TopicSummary[
     expiresAt: now + 60_000,
     promise,
   };
-  return promise;
+  return withCallerAbort(promise, signal);
 }
 
 async function fetchParsedPostPage(
@@ -227,12 +261,15 @@ async function fetchParsedPostPage(
   page = 1,
   signal?: AbortSignal,
 ): Promise<ParsedNodeSeekPostPage> {
+  if (signal?.aborted) {
+    throw createWebAbortError();
+  }
   const normalizedPage = Math.max(1, Math.floor(page));
   const cacheKey = `${topicId}:${normalizedPage}`;
   const now = Date.now();
   const hit = postPageCache.get(cacheKey);
   if (hit && hit.expiresAt > now) {
-    return hit.promise;
+    return withCallerAbort(hit.promise, signal);
   }
 
   const noCache = (postPageNoCacheUntil.get(topicId) ?? 0) > now;
@@ -242,7 +279,6 @@ async function fetchParsedPostPage(
       try {
         html = await requestWeb(`/post-${topicId}-${normalizedPage}`, {
           refererPath: '/',
-          signal,
           noCache,
           timeoutMs: POST_PAGE_REQUEST_TIMEOUT_MS,
         });
@@ -259,28 +295,11 @@ async function fetchParsedPostPage(
               ? 900
               : 0;
         if (retryDelayMs > 0) {
-          await new Promise<void>((resolve, reject) => {
-            if (signal?.aborted) {
-              const abortErr = new Error('The operation was aborted.');
-              abortErr.name = 'AbortError';
-              reject(abortErr);
-              return;
-            }
-            const timer = setTimeout(() => {
-              signal?.removeEventListener('abort', onAbort);
-              resolve();
-            }, retryDelayMs);
-            const onAbort = () => {
-              clearTimeout(timer);
-              const abortErr = new Error('The operation was aborted.');
-              abortErr.name = 'AbortError';
-              reject(abortErr);
-            };
-            signal?.addEventListener('abort', onAbort, { once: true });
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, retryDelayMs);
           });
           html = await requestWeb(`/post-${topicId}-${normalizedPage}`, {
             refererPath: '/',
-            signal,
             noCache: true,
             timeoutMs: POST_PAGE_REQUEST_TIMEOUT_MS,
           });
@@ -300,7 +319,6 @@ async function fetchParsedPostPage(
         const clampedPage = parsed.detail.totalPages;
         const fallbackHtml = await requestWeb(`/post-${topicId}-${clampedPage}`, {
           refererPath: '/',
-          signal,
           noCache,
           timeoutMs: POST_PAGE_REQUEST_TIMEOUT_MS,
         });
@@ -324,7 +342,7 @@ async function fetchParsedPostPage(
         (err.code === 'CHALLENGE_REQUIRED' || err.status === 403)
       ) {
         try {
-          const rssItems = await fetchRssTopicsCached(signal);
+          const rssItems = await fetchRssTopicsCached();
           const matched = rssItems.find((item) => item.id === topicId);
           if (matched) {
             return {
@@ -359,7 +377,7 @@ async function fetchParsedPostPage(
     promise,
   });
 
-  return promise;
+  return withCallerAbort(promise, signal);
 }
 
 export async function ensureCsrfToken(refererPath = '/'): Promise<string | undefined> {
@@ -506,11 +524,7 @@ export const web = {
     },
 
     async signin(_params: SigninParams): Promise<SigninResult> {
-      throw new NodeSeekApiError(
-        'NodeSeek 请使用网页登录完成人机验证与账号登录',
-        400,
-        'API_ERROR',
-      );
+      throw new NodeSeekApiError('NodeSeek 请使用网页登录完成人机验证与账号登录', 400, 'API_ERROR');
     },
 
     async twoStepSignin(_params: TwoStepSigninParams): Promise<TwoStepSigninResult> {
@@ -558,16 +572,18 @@ export const web = {
       }
 
       const rssItems = await fetchRssTopicsCached(signal);
-      const filtered = catMeta
+      const normalizedCat = categoryName?.trim().toLowerCase();
+      const isSpecificCategory = Boolean(normalizedCat && normalizedCat !== 'all');
+      const filtered = isSpecificCategory
         ? rssItems.filter(
             (t) =>
-              t.node?.name?.toLowerCase() === catMeta.name.toLowerCase() ||
-              t.node?.title === catMeta.title,
+              t.node?.name?.toLowerCase() === (catMeta?.name ?? normalizedCat!).toLowerCase() ||
+              (Boolean(catMeta?.title) && t.node?.title === catMeta?.title),
           )
         : rssItems;
 
       return {
-        items: filtered.length > 0 || !catMeta ? filtered : rssItems,
+        items: filtered,
         page: 1,
         hasMore: false,
         source: 'rss',
@@ -585,9 +601,12 @@ export const web = {
     /**
      * 本地近 48 小时活跃热度回退算法：当远程社区热榜 CDN 不可达时自动无缝兜底。
      */
-    async localTrendingSnapshot(kind: HotListKind = 'daily'): Promise<HotListSnapshot> {
+    async localTrendingSnapshot(
+      kind: HotListKind = 'daily',
+      signal?: AbortSignal,
+    ): Promise<HotListSnapshot> {
       const pages = await Promise.allSettled(
-        [1, 2].map((p) => web.topics.list(null, p, 'replyTime')),
+        [1, 2].map((p) => web.topics.list(null, p, 'replyTime', signal)),
       );
       const pool: TopicSummary[] = [];
       for (const res of pages) {
@@ -616,10 +635,10 @@ export const web = {
           signal: options?.signal,
         });
       } catch (err) {
-        if (isAbortError(err) || options?.signal?.aborted) {
+        if (options?.signal?.aborted || isAbortError(err)) {
           throw err;
         }
-        return web.topics.localTrendingSnapshot(kind);
+        return web.topics.localTrendingSnapshot(kind, options?.signal);
       }
     },
 
@@ -650,22 +669,107 @@ export const web = {
       page = 1,
       signal?: AbortSignal,
     ): Promise<PaginatedResult<Reply>> {
-      const parsed = await fetchParsedPostPage(topicId, page, signal);
-      return parsed.repliesPage;
+      const normalizedPage = Math.max(1, Math.floor(page));
+      try {
+        const parsed = await fetchParsedPostPage(topicId, normalizedPage, signal);
+        // 若请求第 N 页（N > 1）但服务端回退返回了更早的页（如刚好卡在 10 楼边界尚无第 2 页），直接视为已到底
+        if (normalizedPage > 1 && parsed.repliesPage.page < normalizedPage) {
+          return {
+            items: [],
+            page: normalizedPage,
+            hasMore: false,
+            source: 'web',
+          };
+        }
+        return parsed.repliesPage;
+      } catch (err) {
+        if (normalizedPage > 1 && err instanceof NodeSeekApiError && err.status === 404) {
+          return {
+            items: [],
+            page: normalizedPage,
+            hasMore: false,
+            source: 'web',
+          };
+        }
+        throw err;
+      }
     },
 
     async reply(topicId: number, content: string): Promise<Reply> {
       const refererPath = `/post-${topicId}-1`;
+      const stampEnabled = getDevicePrefs().clientBadgeStamp;
+      const cleanInput = stripClientBadgeStamp(content);
+      const payloadContent = appendClientBadgeStamp(cleanInput, stampEnabled);
+      const startedAtSec = Math.floor(Date.now() / 1000) - 10;
       let newCommentId: number | undefined;
       let newFloor: number | undefined;
 
       if (isNodeSeekWebActionHostMounted()) {
-        const submitted = await submitCommentViaWebView({
-          topicId: Number(topicId),
-          content,
-        });
-        newCommentId = submitted.commentId;
-        newFloor = submitted.floor;
+        try {
+          const submitted = await submitCommentViaWebView({
+            topicId: Number(topicId),
+            content: payloadContent,
+          });
+          newCommentId = submitted.commentId;
+          newFloor = submitted.floor;
+        } catch (err) {
+          const isDefinitePreSubmitError =
+            err instanceof NodeSeekApiError &&
+            (err.code === 'CHALLENGE_REQUIRED' ||
+              err.code === 'UNAUTHORIZED' ||
+              err.status === 401 ||
+              err.status === 403 ||
+              /未找到回复|未能写入|关闭回复|安全验证|重新登录/.test(err.message));
+          if (isDefinitePreSubmitError) {
+            throw err;
+          }
+          // 兜底核验：若网页端已将评论成功落库但页面提前卸载导致 WebView 未能及时回传回执，
+          // 拉取最新末页核对本人刚发的内容；若确实已发出则直接按成功返回真实楼层，避免误报错。
+          invalidatePostPageCache(topicId);
+          const session = getWebSession();
+          const normalizedTarget = cleanInput.trim().replace(/\s+/g, '');
+          const landed = await (async (): Promise<Reply | null> => {
+            try {
+              const first = await fetchParsedPostPage(topicId, 1);
+              const totalPages = Math.max(1, first.detail.totalPages ?? 1);
+              const tail = totalPages > 1 ? await fetchParsedPostPage(topicId, totalPages) : first;
+              const items = tail.repliesPage.items;
+              for (let i = items.length - 1; i >= 0; i -= 1) {
+                const candidate = items[i];
+                const isSelfCandidate =
+                  Boolean(candidate.isMe) ||
+                  Boolean(session?.uid && candidate.member.id === session.uid) ||
+                  Boolean(
+                    session?.username &&
+                    candidate.member.username.toLowerCase() === session.username.toLowerCase(),
+                  );
+                if (!isSelfCandidate) continue;
+                if (candidate.created && candidate.created < startedAtSec - 45) continue;
+                const candidateNorm = (candidate.rawMarkdown || candidate.content || '')
+                  .trim()
+                  .replace(/\s+/g, '');
+                if (
+                  normalizedTarget.length > 0 &&
+                  (candidateNorm === normalizedTarget || candidateNorm.includes(normalizedTarget))
+                ) {
+                  return candidate;
+                }
+              }
+              return null;
+            } catch {
+              return null;
+            }
+          })();
+
+          if (!landed) {
+            throw err;
+          }
+          if (stampEnabled && session?.username) {
+            recordClientBadgeUser(session.username);
+          }
+          invalidatePostPageCache(topicId);
+          return landed;
+        }
       } else {
         const csrf = await ensureCsrfToken(refererPath);
         const res = await requestNodeSeekJson<{
@@ -681,7 +785,7 @@ export const web = {
           refererPath,
           csrfTokenOverride: csrf,
           body: {
-            content,
+            content: payloadContent,
             postId: Number(topicId),
             mode: 'new-comment',
           },
@@ -703,13 +807,17 @@ export const web = {
 
       invalidatePostPageCache(topicId);
       const session = getWebSession();
+      if (stampEnabled && session?.username) {
+        recordClientBadgeUser(session.username);
+      }
       const nowSec = Math.floor(Date.now() / 1000);
 
       return {
         id: Number(newCommentId || Date.now()),
         floor: newFloor,
-        content: cleanNodeSeekMarkdown(content),
-        rawMarkdown: content,
+        content: cleanNodeSeekMarkdown(cleanInput),
+        rawMarkdown: cleanInput,
+        viaNodeDock: stampEnabled || undefined,
         isMe: true,
         created: nowSec,
         thanks: 0,
@@ -726,13 +834,18 @@ export const web = {
       if (!isNodeSeekWebActionHostMounted()) {
         throw new NodeSeekApiError('页面环境尚未就绪，请稍后重试', 503, 'API_ERROR');
       }
+      const stampEnabled = getDevicePrefs().clientBadgeStamp;
+      const payloadContent = appendClientBadgeStamp(params.content, stampEnabled);
       await editNodeSeekContentViaWebView({
         topicId: params.topicId,
         commentId: params.commentId,
         floor: params.floor,
         page: params.page,
-        content: params.content,
+        content: payloadContent,
       });
+      if (stampEnabled) {
+        recordClientBadgeUser(getWebSession()?.username);
+      }
       invalidatePostPageCache(params.topicId);
     },
 
@@ -740,24 +853,34 @@ export const web = {
       if (!isNodeSeekWebActionHostMounted()) {
         throw new NodeSeekApiError('页面环境尚未就绪，请稍后重试', 503, 'API_ERROR');
       }
+      const stampEnabled = getDevicePrefs().clientBadgeStamp;
+      const payloadContent = appendClientBadgeStamp(params.content, stampEnabled);
       await editNodeSeekContentViaWebView({
         topicId: params.topicId,
         commentId: params.mainCommentId,
         floor: 0,
         page: 1,
         title: params.title,
-        content: params.content,
+        content: payloadContent,
       });
+      if (stampEnabled) {
+        recordClientBadgeUser(getWebSession()?.username);
+      }
       invalidatePostPageCache(params.topicId);
     },
 
     async create(params: CreateTopicParams): Promise<{ topicId?: number }> {
       const category = getNodeSeekCategory(params.nodeName)?.name ?? (params.nodeName || 'daily');
+      const stampEnabled = getDevicePrefs().clientBadgeStamp;
+      const payloadContent = appendClientBadgeStamp(params.content, stampEnabled);
+      if (stampEnabled) {
+        recordClientBadgeUser(getWebSession()?.username);
+      }
 
       if (isNodeSeekWebActionHostMounted()) {
         return submitNewDiscussionViaWebView({
           title: params.title.trim(),
-          content: params.content,
+          content: payloadContent,
           category,
         });
       }
@@ -784,7 +907,7 @@ export const web = {
         csrfTokenOverride: csrf,
         body: {
           title: params.title.trim(),
-          content: params.content,
+          content: payloadContent,
           category,
           rank: 0,
           mode: 'new-discussion',
@@ -893,8 +1016,7 @@ export const web = {
         throw new NodeSeekApiError('未能定位主题主楼 ID，请刷新后重试', 404, 'API_ERROR');
       }
 
-      const endpoint =
-        reaction === 'upvote' ? '/api/statistics/upvote' : '/api/statistics/like';
+      const endpoint = reaction === 'upvote' ? '/api/statistics/upvote' : '/api/statistics/like';
       const bodyPayload = {
         commentId,
         action: 'add',
@@ -944,8 +1066,7 @@ export const web = {
       reaction: 'upvote' | 'chickenLeg' = 'chickenLeg',
     ): Promise<void> {
       const refererPath = `/post-${topicId}-1`;
-      const endpoint =
-        reaction === 'upvote' ? '/api/statistics/upvote' : '/api/statistics/like';
+      const endpoint = reaction === 'upvote' ? '/api/statistics/upvote' : '/api/statistics/like';
       const bodyPayload = {
         commentId: Number(replyId),
         action: 'add',
@@ -996,6 +1117,8 @@ export const web = {
 
       const res = await requestNodeSeekJson<{
         success?: boolean;
+        totalPages?: number;
+        count?: number;
         discussions?: {
           post_id: number;
           title: string;
@@ -1030,10 +1153,23 @@ export const web = {
         };
       });
 
+      // NodeSeek 个人主页每页按 15 条查库，若当页存在已删帖则过滤后可能不足 15 条；优先结合总帖数 nPost 判定
+      const knownTotalPosts =
+        typeof res?.count === 'number' && res.count >= 0
+          ? res.count
+          : getCachedMemberMeta(username)?.nPost;
+      const hasMore =
+        items.length > 0 &&
+        (typeof res?.totalPages === 'number' && res.totalPages > 0
+          ? page < res.totalPages
+          : typeof knownTotalPosts === 'number'
+            ? page * 15 < knownTotalPosts
+            : items.length >= 15);
+
       return {
         items,
         page,
-        hasMore: items.length >= 20,
+        hasMore,
         source: 'web',
       };
     },
@@ -1068,7 +1204,8 @@ export const web = {
                 ...merged,
                 id: detail.uid || targetUid,
                 username: detail.username || merged.username,
-                avatar: merged.avatar ?? `${DEFAULT_API_HOST}/avatar/${detail.uid || targetUid}.png`,
+                avatar:
+                  merged.avatar ?? `${DEFAULT_API_HOST}/avatar/${detail.uid || targetUid}.png`,
                 bio: detail.bio || merged.bio,
                 created: detail.created ?? merged.created,
                 rank: detail.rank ?? merged.rank,
@@ -1171,6 +1308,8 @@ export const web = {
 
       const res = await requestNodeSeekJson<{
         success?: boolean;
+        totalPages?: number;
+        count?: number;
         comments?: {
           post_id: number;
           title: string;
@@ -1193,11 +1332,23 @@ export const web = {
         timeText: `#${c.floor_id}`,
       }));
 
+      const knownTotalComments =
+        typeof res?.count === 'number' && res.count >= 0
+          ? res.count
+          : getCachedMemberMeta(username)?.nComment;
+      const hasMore =
+        items.length > 0 &&
+        (typeof res?.totalPages === 'number' && res.totalPages > 0
+          ? page < res.totalPages
+          : typeof knownTotalComments === 'number'
+            ? page * 15 < knownTotalComments
+            : items.length >= 15);
+
       return {
         items,
         isPrivate: false,
         page,
-        hasMore: items.length >= 20,
+        hasMore,
       };
     },
 
@@ -1206,6 +1357,8 @@ export const web = {
       const refererPath = session?.uid ? `/space/${session.uid}` : '/';
       const res = await requestNodeSeekJson<{
         success?: boolean;
+        totalPages?: number;
+        count?: number;
         collections?: {
           post_id: number;
           title: string;
@@ -1225,10 +1378,15 @@ export const web = {
         requiredReadingLevel: item.rank ? Number(item.rank) : undefined,
       }));
 
+      const hasMore =
+        typeof res?.totalPages === 'number' && res.totalPages > 0
+          ? page < res.totalPages
+          : items.length >= 15;
+
       return {
         items,
         page,
-        hasMore: items.length >= 20,
+        hasMore,
         source: 'web',
       };
     },
@@ -1538,18 +1696,29 @@ export const web = {
 
   notifications: {
     async unreadCount(): Promise<NotificationUnreadCounts> {
-      const unreadRes = await requestNodeSeekJson<NodeSeekUnreadCountJson>(
+      const unreadRes = await requestNodeSeekJson<NodeSeekUnreadCountJson & { message?: string }>(
         '/api/notification/unread-count',
         { refererPath: '/notification' },
       );
-      if (!unreadRes?.success || !unreadRes.unreadCount) {
-        return { reply: 0, atMe: 0, message: 0, total: 0 };
+      if (
+        !unreadRes ||
+        unreadRes.success !== true ||
+        !unreadRes.unreadCount ||
+        typeof unreadRes.unreadCount !== 'object'
+      ) {
+        throw new NodeSeekApiError(
+          typeof unreadRes?.message === 'string' && unreadRes.message
+            ? unreadRes.message
+            : '获取未读提醒数量失败',
+          400,
+          'API_ERROR',
+        );
       }
       const u = unreadRes.unreadCount;
-      const reply = Math.max(0, Number(u.reply ?? 0));
-      const atMe = Math.max(0, Number(u.atMe ?? 0));
-      const message = Math.max(0, Number(u.message ?? u.messages ?? 0));
-      const total = Math.max(Number(u.all ?? 0), reply + atMe + message);
+      const reply = Math.max(0, Number(u.reply ?? 0) || 0);
+      const atMe = Math.max(0, Number(u.atMe ?? 0) || 0);
+      const message = Math.max(0, Number(u.message ?? u.messages ?? 0) || 0);
+      const total = Math.max(Number(u.all ?? 0) || 0, reply + atMe + message);
       return { reply, atMe, message, total };
     },
 
@@ -1560,29 +1729,47 @@ export const web = {
       const session = getWebSession();
       const currentUid = session?.uid;
 
+      // 任一活跃子列表请求失败或返回 success: false 时直接抛错，避免用缺项数组把对应分栏缓存静默覆盖为空列表
       const [repliesRes, atMeRes, msgRes] = await Promise.all([
-        requestNodeSeekJson<{ success?: boolean; data?: NodeSeekNotificationListItem[] }>(
-          `/api/notification/reply-to-me/list${pageQuery}`,
-          { refererPath: '/notification', signal },
-        ).catch((err) => {
-          if (isAbortError(err)) throw err;
-          return { success: false, data: [] };
+        requestNodeSeekJson<{
+          success?: boolean;
+          message?: string;
+          data?: NodeSeekNotificationListItem[];
+        }>(`/api/notification/reply-to-me/list${pageQuery}`, {
+          refererPath: '/notification',
+          signal,
+        }).then((res) => {
+          if (res?.success === false || !Array.isArray(res?.data)) {
+            throw new NodeSeekApiError(res?.message || '获取回复提醒失败', 400, 'API_ERROR');
+          }
+          return res;
         }),
-        requestNodeSeekJson<{ success?: boolean; data?: NodeSeekNotificationListItem[] }>(
-          `/api/notification/at-me/list${pageQuery}`,
-          { refererPath: '/notification', signal },
-        ).catch((err) => {
-          if (isAbortError(err)) throw err;
-          return { success: false, data: [] };
+        requestNodeSeekJson<{
+          success?: boolean;
+          message?: string;
+          data?: NodeSeekNotificationListItem[];
+        }>(`/api/notification/at-me/list${pageQuery}`, {
+          refererPath: '/notification',
+          signal,
+        }).then((res) => {
+          if (res?.success === false || !Array.isArray(res?.data)) {
+            throw new NodeSeekApiError(res?.message || '获取 @我 提醒失败', 400, 'API_ERROR');
+          }
+          return res;
         }),
         normalizedPage === 1
-          ? requestNodeSeekJson<{ success?: boolean; msgArray?: NodeSeekMessageListItem[] }>(
-              '/api/notification/message/list',
-              { refererPath: '/notification', signal },
-            ).catch((err) => {
-              if (isAbortError(err)) throw err;
-              return { success: false, msgArray: [] };
-            })
+          ? requestNodeSeekJson<{
+              success?: boolean;
+              message?: string;
+              msgArray?: NodeSeekMessageListItem[];
+            }>('/api/notification/message/list', { refererPath: '/notification', signal }).then(
+              (res) => {
+                if (res?.success === false || !Array.isArray(res?.msgArray)) {
+                  throw new NodeSeekApiError(res?.message || '获取私信列表失败', 400, 'API_ERROR');
+                }
+                return res;
+              },
+            )
           : Promise.resolve({ success: true, msgArray: [] as NodeSeekMessageListItem[] }),
       ]);
 
@@ -1651,7 +1838,9 @@ export const web = {
         const created = parseIsoOrDateToUnixSeconds(m.created_at);
         // 自己发出的最后一条私信在对方未读时 viewed 也是 0，只有对方发给我的才算我的未读私信
         const isUnread = !isSentByMe && Number(m.viewed) === 0;
-        const cleanPreview = stripHtml(m.content ?? '').replace(/\s+/g, ' ').trim();
+        const cleanPreview = stripHtml(m.content ?? '')
+          .replace(/\s+/g, ' ')
+          .trim();
 
         items.push({
           id: Number(m.max_id) + 200_000_000,
@@ -1778,11 +1967,7 @@ export const web = {
   },
 
   search: {
-    async topics(
-      query: string,
-      page = 1,
-      _sort: SearchSortMode = 'sumup',
-    ): Promise<PaginatedResult<TopicSummary>> {
+    async topics(query: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const trimmed = query.trim();
       if (!trimmed) {
         return { items: [], page: 1, hasMore: false, source: 'web' };

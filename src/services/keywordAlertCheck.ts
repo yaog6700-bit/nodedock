@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import { getWebSession } from '@/api/client';
 import type { TopicSummary, WebSession } from '@/api/types';
 import { web } from '@/api/web';
 import { withoutSilentVerify } from '@/services/cloudflareSilentVerify';
@@ -100,8 +101,13 @@ async function runCheck(options: KeywordAlertCheckOptions, force: boolean): Prom
   await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_LAST_CHECK_AT, String(now));
 
   let accountKey = options.accountKey ?? 'guest';
-  if (options.source === 'background' && options.hydrate) {
-    accountKey = accountKeyOf(await options.hydrate());
+  if (options.source === 'background') {
+    const existingSession = getWebSession();
+    if (existingSession?.username) {
+      accountKey = accountKeyOf(existingSession);
+    } else if (options.hydrate) {
+      accountKey = accountKeyOf(await options.hydrate());
+    }
   }
 
   const lastMaxIdRaw = await getPrefItem(STORAGE_KEYS.KEYWORD_ALERT_LAST_TOPIC_ID);

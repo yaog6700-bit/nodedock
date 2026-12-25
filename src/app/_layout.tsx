@@ -21,8 +21,13 @@ import { useDuo } from '@/hooks/useDuo';
 import { useKeywordAlertForegroundCheck } from '@/hooks/useKeywordAlertForegroundCheck';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useAutoCheckin } from '@/services/autoCheckin';
+import { runLaunchHolidayWelcomeIfNeeded } from '@/services/holidayCelebration';
 import { useImageCacheLimitOnLaunch } from '@/services/imageCacheLimit';
-import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
+import { useLuckyDrawAutoCheck } from '@/services/luckyDrawAutoCheck';
+import {
+  useForegroundNotificationSync,
+  useNotificationResponseHandler,
+} from '@/services/backgroundNotifications';
 import { useOneTimeStoreReviewPrompt } from '@/services/storeReview';
 import { AuthProvider } from '@/store/AuthProvider';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
@@ -54,9 +59,11 @@ SplashScreen.setOptions({
 function AppBackgroundEffects() {
   useNetworkRecovery();
   useAutoCheckin();
+  useLuckyDrawAutoCheck();
   useHotTopicsWidgetSync();
   useNodeTopicsWidgetSync();
   useNotificationResponseHandler();
+  useForegroundNotificationSync();
   useKeywordAlertForegroundCheck();
   useOneTimeStoreReviewPrompt();
   useImageCacheLimitOnLaunch();
@@ -74,7 +81,13 @@ function RootNavigator() {
         void SplashScreen.hideAsync();
         void dismissNativeLaunchAnimation();
       });
-      return () => cancelAnimationFrame(raf);
+      const holidayTimer = setTimeout(() => {
+        void runLaunchHolidayWelcomeIfNeeded();
+      }, 950);
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(holidayTimer);
+      };
     }
     // Safety fallback so launch never blocks if storage hydration stalls
     const fallbackTimer = setTimeout(() => {

@@ -12,6 +12,7 @@ import {
   getNativeCookieHeader,
   getNodeSeekCookieVersion,
   nativeClearAvatarCache,
+  nativeDropLocalUploadedAvatar,
   nativeRasterizeSvgToPngFile,
   nativeRenderAnsiTerminalToPngFile,
   nativeResolveAvatarUri,
@@ -24,8 +25,7 @@ import {
 
 export { getCachedNodeSeekCookieHeader, setCachedNodeSeekCookieHeader };
 
-const IMAGE_ACCEPT_HEADER =
-  'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
+const IMAGE_ACCEPT_HEADER = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
 const NODESEEK_REFERER = `${DEFAULT_API_HOST}/`;
 
 let inflightRefresh: Promise<string> | null = null;
@@ -39,8 +39,75 @@ const inflightAnsiRenderMap = new Map<string, Promise<NativeRenderedAnsiTerminal
 const resolvedAvatarCache = new Map<string, string>();
 const inflightAvatarResolveMap = new Map<string, Promise<string | null>>();
 
-export function dropLocalUploadedAvatarForUri(_rawUri?: string | null): void {
-  // Local uploaded avatars are now dynamically resolved per active iOS container in Swift (`NSAvatarSvgResolver`).
+let avatarCacheVersion = 0;
+const avatarCacheListeners = new Set<() => void>();
+
+function notifyAvatarCacheChanged(): void {
+  avatarCacheVersion += 1;
+  for (const listener of avatarCacheListeners) {
+    listener();
+  }
+}
+
+export function getAvatarCacheVersion(): number {
+  return avatarCacheVersion;
+}
+
+export function useAvatarCacheVersion(): number {
+  const [version, setVersion] = useState(getAvatarCacheVersion);
+
+  useEffect(() => {
+    setVersion(getAvatarCacheVersion());
+    const listener = () => setVersion(getAvatarCacheVersion());
+    avatarCacheListeners.add(listener);
+    return () => {
+      avatarCacheListeners.delete(listener);
+    };
+  }, []);
+
+  return version;
+}
+
+function extractAvatarUidFromUri(rawUri?: string | null): string | null {
+  if (!rawUri) return null;
+  const webMatch = rawUri.match(/\/avatar\/(\d+)\.png/i);
+  if (webMatch?.[1]) return webMatch[1];
+  const fileMatch = rawUri.match(/avatar-(\d+)-\d+\.png/i);
+  if (fileMatch?.[1]) return fileMatch[1];
+  return null;
+}
+
+export function dropLocalUploadedAvatarForUri(rawUri?: string | null): void {
+  if (!rawUri) return;
+  let changed = false;
+  if (resolvedAvatarCache.delete(rawUri)) {
+    changed = true;
+  }
+  if (recoveredUriCache.delete(rawUri)) {
+    changed = true;
+  }
+  inflightAvatarResolveMap.delete(rawUri);
+
+  const uid = extractAvatarUidFromUri(rawUri);
+  if (uid) {
+    for (const [key, val] of resolvedAvatarCache.entries()) {
+      if (val.startsWith('file:') && extractAvatarUidFromUri(key) === uid) {
+        resolvedAvatarCache.delete(key);
+        changed = true;
+      }
+    }
+    for (const [key, val] of recoveredUriCache.entries()) {
+      if (val.startsWith('file:') && extractAvatarUidFromUri(key) === uid) {
+        recoveredUriCache.delete(key);
+        changed = true;
+      }
+    }
+  }
+
+  void nativeDropLocalUploadedAvatar(rawUri);
+  if (changed || Boolean(uid) || Boolean(rawUri)) {
+    notifyAvatarCacheChanged();
+  }
 }
 
 export function getCachedRenderedAnsiTerminal(
@@ -238,6 +305,7 @@ export async function resolveNodeSeekAvatarUri(rawUri: string): Promise<string |
 export async function clearResolvedAvatarCache(): Promise<void> {
   resolvedAvatarCache.clear();
   inflightAvatarResolveMap.clear();
+  notifyAvatarCacheChanged();
   await nativeClearAvatarCache();
 }
 
@@ -270,12 +338,12 @@ export function buildNodeSeekImageSource(rawUri: string): {
   }
   const rasterized = rasterizedSvgCache.get(rawUri);
   if (rasterized?.uri) {
-    return { uri: rasterized.uri, cacheKey: `${rawUri}#png` };
+    return { uri: rasterized.uri, cacheKey: `${rawUri}#png-v4` };
   }
   ensureRecoveryCacheFresh();
   const recovered = recoveredUriCache.get(rawUri);
   if (recovered?.startsWith('data:') || recovered?.startsWith('file:')) {
-    return { uri: recovered, cacheKey: `${rawUri}#svg` };
+    return { uri: recovered, cacheKey: `${rawUri}#svg-v4` };
   }
   const targetUri = recovered ?? rawUri;
   return {
@@ -320,6 +388,11 @@ export function normalizeSvgMarkup(rawSvg: string): string {
     svg = svg.slice(svgStart);
   }
 
+  // 0. Strip HTML comments inside <style> blocks (e.g. aha --svg `<!-- Background ANSI colors -->`)
+  svg = svg.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => {
+    return `<style${attrs}>${css.replace(/<!--[\s\S]*?-->/g, '')}</style>`;
+  });
+
   // 1. Remove <pattern id="..."> blocks and replace url(#id) paint servers
   const patternIds: string[] = [];
   svg = svg.replace(
@@ -361,9 +434,7 @@ export function normalizeSvgMarkup(rawSvg: string): string {
       else if (op === '-') val = lhs - rhs;
       else if (op === '*') val = lhs * rhs;
       else if (op === '/' && rhs !== 0) val = lhs / rhs;
-      return val !== null && Number.isFinite(val)
-        ? String(Math.round(val * 1000) / 1000)
-        : _m;
+      return val !== null && Number.isFinite(val) ? String(Math.round(val * 1000) / 1000) : _m;
     },
   );
 
@@ -375,11 +446,14 @@ export function normalizeSvgMarkup(rawSvg: string): string {
   const baseFontSize =
     fontSizeMatch && Number(fontSizeMatch[1]) > 0 ? Number(fontSizeMatch[1]) : 14;
   const chWidth = baseFontSize * 0.6;
-  svg = svg.replace(/(?<![A-Za-z])(-?\d+(?:\.\d+)?)(ch|em)\b/gi, (_m, numStr: string, unit: string) => {
-    const factor = unit.toLowerCase() === 'ch' ? chWidth : baseFontSize;
-    const px = Math.round(Number(numStr) * factor * 100) / 100;
-    return `${px}px`;
-  });
+  svg = svg.replace(
+    /(?<![A-Za-z])(-?\d+(?:\.\d+)?)(ch|em)\b/gi,
+    (_m, numStr: string, unit: string) => {
+      const factor = unit.toLowerCase() === 'ch' ? chWidth : baseFontSize;
+      const px = Math.round(Number(numStr) * factor * 100) / 100;
+      return `${px}px`;
+    },
+  );
 
   // 6. Ensure <svg> open tag has explicit width/height if only viewBox is present
   svg = svg.replace(/<svg\b([^>]*)>/i, (openTag, attrs: string) => {

@@ -5,6 +5,7 @@ import VisionKit
 
 public class TokenScannerModule: Module {
   private var activeCoordinator: AnyObject?
+  private var isPreparingScanner = false
 
   public func definition() -> ModuleDefinition {
     Name("TokenScanner")
@@ -33,10 +34,18 @@ public class TokenScannerModule: Module {
           return
         }
 
+        guard module.activeCoordinator == nil && !module.isPreparingScanner else {
+          promise.reject("BUSY", "相机扫描界面正在使用中")
+          return
+        }
+
         guard DataScannerViewController.isSupported else {
           promise.reject("UNSUPPORTED", "当前设备不支持相机实时文字识别（模拟器或旧机型不支持）")
           return
         }
+
+        module.isPreparingScanner = true
+        defer { module.isPreparingScanner = false }
 
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         let granted: Bool
@@ -64,8 +73,11 @@ public class TokenScannerModule: Module {
           return
         }
 
+        weak var createdCoordinator: AnyObject?
         let coordinator = VisionKitTokenCoordinator { [weak module] result in
-          module?.activeCoordinator = nil
+          if let created = createdCoordinator, module?.activeCoordinator === created {
+            module?.activeCoordinator = nil
+          }
           switch result {
           case .success(let token):
             promise.resolve(token)
@@ -73,6 +85,7 @@ public class TokenScannerModule: Module {
             promise.reject("SCAN_FAILED", error.localizedDescription)
           }
         }
+        createdCoordinator = coordinator
 
         module.activeCoordinator = coordinator
         coordinator.present(from: presenter)

@@ -9,9 +9,10 @@ import type { TopicSummary } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { SplitLayout } from '@/components/SplitLayout';
 import { SplitTopicPane } from '@/components/SplitTopicPane';
-import { TopicCard } from '@/components/TopicCard';
+import { SwipeableTopicCard } from '@/components/SwipeableTopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuoSplitLayout } from '@/hooks/useDuo';
 import { useSplitOwnerKey, useSplitTopicPane } from '@/hooks/useSplitTopicPane';
@@ -21,7 +22,6 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
 import { getSplitLeftPaneWidth, LIST_SPLIT_PANE_WIDTH } from '@/utils/splitLayout';
-import { showActionMenu } from '@/utils/moderationActions';
 import { toastSuccess } from '@/utils/toast';
 
 const READ_LATER_OWNER = 'read-later';
@@ -70,23 +70,6 @@ export default function ReadLaterScreen() {
     [openTopic, remove, isSplitMode, selectedTopicId],
   );
 
-  const handleLongPress = useCallback(
-    (topic: TopicSummary) => {
-      showActionMenu(topic.title, undefined, [
-        { label: '打开主题', onPress: () => handleOpenTopic(topic) },
-        {
-          label: '移出稍后阅读',
-          destructive: true,
-          onPress: () => {
-            remove(topic.id);
-            toastSuccess('已移出稍后阅读');
-          },
-        },
-      ]);
-    },
-    [handleOpenTopic, remove],
-  );
-
   const handleConfirmClear = useCallback(() => {
     if (items.length === 0) return;
     void Haptics.selectionAsync();
@@ -110,6 +93,7 @@ export default function ReadLaterScreen() {
       keyExtractor={(item) => String(item.id)}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 104 : 76}
+      contentInsetAdjustmentBehavior="automatic"
       style={{ flex: 1, backgroundColor: colors.canvas }}
       contentContainerStyle={[
         viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
@@ -119,17 +103,17 @@ export default function ReadLaterScreen() {
         items.length > 0 ? (
           <View style={styles.summaryBar}>
             <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-              共 {items.length} 个 · 打开后自动移出 · 长按可移除
+              共 {items.length} 个 · 打开后自动移出 · 左滑或长按可操作
             </Text>
           </View>
         ) : null
       }
       renderItem={({ item }) => (
-        <TopicCard
+        <SwipeableTopicCard
           topic={item}
+          alwaysAllowSwipe
           selected={selectedTopicId === item.id}
           onPress={handleOpenTopic}
-          onLongPress={handleLongPress}
           onPressNode={(name) => router.push({ pathname: '/node/[name]', params: { name } })}
           onPressMember={(username) =>
             router.push({ pathname: '/member/[username]', params: { username } })
@@ -163,7 +147,7 @@ export default function ReadLaterScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '稍后阅读' }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions('稍后阅读', colors.isDark)} />
       {items.length > 0 ? (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button icon="trash" onPress={handleConfirmClear}>

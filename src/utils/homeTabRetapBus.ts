@@ -1,16 +1,31 @@
-type HomeTabRetapListener = () => void;
+export type RetapTabKey = 'home' | 'nodes' | 'notifications' | 'me' | 'search';
+type TabRetapListener = () => void;
 
-const listeners = new Set<HomeTabRetapListener>();
+const tabListeners: Record<RetapTabKey, Set<TabRetapListener>> = {
+  home: new Set(),
+  nodes: new Set(),
+  notifications: new Set(),
+  me: new Set(),
+  search: new Set(),
+};
 
-export function subscribeHomeTabRetap(listener: HomeTabRetapListener): () => void {
-  listeners.add(listener);
+export function subscribeTabRetap(tab: RetapTabKey, listener: TabRetapListener): () => void {
+  tabListeners[tab].add(listener);
   return () => {
-    listeners.delete(listener);
+    tabListeners[tab].delete(listener);
   };
 }
 
-export function emitHomeTabRetap(): void {
-  for (const listener of listeners) {
+export function emitTabRetap(tab: RetapTabKey): void {
+  for (const listener of tabListeners[tab]) {
     listener();
   }
+}
+
+export function subscribeHomeTabRetap(listener: TabRetapListener): () => void {
+  return subscribeTabRetap('home', listener);
+}
+
+export function emitHomeTabRetap(): void {
+  emitTabRetap('home');
 }

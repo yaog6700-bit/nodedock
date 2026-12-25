@@ -51,9 +51,7 @@ export function configureDrawerGesture<T extends LegacyPanGesture | PanGesture>(
     })
     .onEnd((event, success) => {
       'worklet';
-      const translationX = success
-        ? drawerReleaseDistance(start.get(), event)
-        : event.translationX;
+      const translationX = success ? drawerReleaseDistance(start.get(), event) : event.translationX;
       onEnd?.(translationX === event.translationX ? event : { ...event, translationX }, success);
     });
 

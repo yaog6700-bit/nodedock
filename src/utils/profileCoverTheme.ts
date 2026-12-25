@@ -3,14 +3,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export type ProfileCoverPresetKey =
-  | 'ocean'
-  | 'aurora'
-  | 'emerald'
-  | 'coral'
-  | 'sakura'
-  | 'cyan'
-  | 'amber'
-  | 'slate';
+  'ocean' | 'aurora' | 'emerald' | 'coral' | 'sakura' | 'cyan' | 'amber' | 'slate';
 
 export type ProfileCoverPreference = 'auto' | ProfileCoverPresetKey;
 
@@ -104,7 +97,9 @@ export function isProfileCoverPresetKey(value: string): value is ProfileCoverPre
   return PROFILE_COVER_PRESETS.some((preset) => preset.key === value);
 }
 
-export function parseProfileCoverPreference(raw: string | null | undefined): ProfileCoverPreference {
+export function parseProfileCoverPreference(
+  raw: string | null | undefined,
+): ProfileCoverPreference {
   if (!raw) return 'ocean';
   if (raw === 'auto') return 'auto';
   return isProfileCoverPresetKey(raw) ? raw : 'ocean';

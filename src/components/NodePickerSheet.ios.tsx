@@ -107,9 +107,7 @@ function NodePickerSheetBody({
                     </Text>
                   </VStack>
                   <Spacer />
-                  {active ? (
-                    <Image systemName="checkmark" size={15} color={brandColor} />
-                  ) : null}
+                  {active ? <Image systemName="checkmark" size={15} color={brandColor} /> : null}
                 </HStack>
               </Button>
             );

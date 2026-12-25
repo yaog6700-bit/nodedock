@@ -5,16 +5,13 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { auth, members, messages, nodes, notifications, search, topics } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { HOT_LIST_META_MAP, type HotListKind } from '@/api/hotList';
 import type { BalanceInfo, DailyCheckinStatus } from '@/api/parsers';
-import {
-  isWithinUnreadMutationCooldown,
-  noteUnreadStateMutated,
-} from '@/api/unreadCooldown';
+import { isWithinUnreadMutationCooldown, noteUnreadStateMutated } from '@/api/unreadCooldown';
 import { queryKeys } from '@/api/queryKeys';
 import { feedOptions, nodeDetailOptions, replyOptions, topicOptions } from '@/api/readingQueries';
 import type {
@@ -36,7 +33,6 @@ import {
   invalidatePostPageCache,
   type CreateTopicParams,
   type MemberActionState,
-  type SearchSortMode,
   type TopicActionState,
 } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
@@ -151,7 +147,7 @@ export function useTopicReplies(topicId: number, anchorPage = 1) {
 }
 
 function getTopicRepliesQueryPrefix(topicId: number) {
-  return [...queryKeys.topics(), topicId, 'replies'] as const;
+  return queryKeys.topicRepliesAll(topicId);
 }
 
 export function useTopicActionState(topicId: number) {
@@ -201,9 +197,7 @@ export function useThankTopic(topicId: number) {
 
   return useMutation({
     mutationKey: ['thankTopic', topicId],
-    mutationFn: (
-      params?: string | { once?: string; reaction?: 'upvote' | 'chickenLeg' },
-    ) => {
+    mutationFn: (params?: string | { once?: string; reaction?: 'upvote' | 'chickenLeg' }) => {
       if (typeof params === 'string' || params === undefined) {
         return topics.thank(topicId, params, 'chickenLeg');
       }
@@ -211,7 +205,9 @@ export function useThankTopic(topicId: number) {
     },
     onMutate: async (params) => {
       const reaction: 'upvote' | 'chickenLeg' =
-        typeof params === 'object' && params !== null ? (params.reaction ?? 'chickenLeg') : 'chickenLeg';
+        typeof params === 'object' && params !== null
+          ? (params.reaction ?? 'chickenLeg')
+          : 'chickenLeg';
       await Promise.all([
         queryClient.cancelQueries({ queryKey: key }),
         queryClient.cancelQueries({ queryKey: topicKey }),
@@ -223,7 +219,8 @@ export function useThankTopic(topicId: number) {
         once: prev?.once,
         isCollected: prev?.isCollected ?? false,
         isThanked: true,
-        isUpvoted: reaction === 'upvote' ? true : (prev?.isUpvoted ?? previousTopic?.isLiked ?? false),
+        isUpvoted:
+          reaction === 'upvote' ? true : (prev?.isUpvoted ?? previousTopic?.isLiked ?? false),
         isChickenLegged:
           reaction === 'chickenLeg'
             ? true
@@ -285,10 +282,11 @@ export function useThankReply(topicId: number) {
       ]);
 
       const previousActionState = queryClient.getQueryData<TopicActionState>(actionStateKey);
-      const matchingRepliesQueries =
-        queryClient.getQueriesData<InfiniteData<PaginatedResult<Reply>>>({
-          queryKey: repliesPrefix,
-        });
+      const matchingRepliesQueries = queryClient.getQueriesData<
+        InfiniteData<PaginatedResult<Reply>>
+      >({
+        queryKey: repliesPrefix,
+      });
 
       let existingReply: Reply | undefined;
       for (const [, data] of matchingRepliesQueries) {
@@ -306,9 +304,9 @@ export function useThankReply(topicId: number) {
       const hadActionState = previousActionState !== undefined;
       const prevActionThanked = (previousActionState?.thankedReplyIds ?? []).includes(replyId);
       const prevActionUpvoted = (previousActionState?.upvotedReplyIds ?? []).includes(replyId);
-      const prevActionChickenLegged = (
-        previousActionState?.chickenLeggedReplyIds ?? []
-      ).includes(replyId);
+      const prevActionChickenLegged = (previousActionState?.chickenLeggedReplyIds ?? []).includes(
+        replyId,
+      );
       const prevMapCount = previousActionState?.replyThanksMap?.[replyId];
       const prevReplyThanked = existingReply?.thanked;
       const prevReplyLiked = existingReply?.isLiked;
@@ -359,8 +357,7 @@ export function useThankReply(topicId: number) {
                         ...item,
                         thanked: true,
                         isLiked: reaction === 'upvote' ? true : item.isLiked,
-                        isChickenLegged:
-                          reaction === 'chickenLeg' ? true : item.isChickenLegged,
+                        isChickenLegged: reaction === 'chickenLeg' ? true : item.isChickenLegged,
                         thanks: nextCount,
                       }
                     : item,
@@ -631,14 +628,29 @@ export function useNotificationUnreadCounts(enabled = true) {
   return useQuery({
     queryKey: queryKeys.notificationUnreadCounts(),
     queryFn: async () => {
+      const prevCounts = queryClient.getQueryData<NotificationUnreadCounts>(
+        queryKeys.notificationUnreadCounts(),
+      );
       const counts = await notifications.unreadCount();
       queryClient.setQueryData<BalanceInfo | null>(queryKeys.balance(), (prev) =>
         prev ? { ...prev, unreadNotifications: counts.total } : prev,
       );
+      if (
+        prevCounts &&
+        (prevCounts.total !== counts.total ||
+          prevCounts.reply !== counts.reply ||
+          prevCounts.atMe !== counts.atMe ||
+          prevCounts.message !== counts.message) &&
+        queryClient.getQueryState(queryKeys.notifications()) !== undefined
+      ) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+      }
       return counts;
     },
     enabled: isHydrated && isAuthenticated && hasWebSession && enabled,
     staleTime: 10_000,
+    refetchInterval: 90 * 1000,
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -667,9 +679,9 @@ export function useMarkNotificationViewed() {
         queryClient.cancelQueries({ queryKey: queryKeys.notificationUnreadCounts() }),
       ]);
 
-      const previousList = queryClient.getQueryData<InfiniteData<PaginatedResult<NotificationItem>>>(
-        queryKeys.notifications(),
-      );
+      const previousList = queryClient.getQueryData<
+        InfiniteData<PaginatedResult<NotificationItem>>
+      >(queryKeys.notifications());
       const previousCounts = queryClient.getQueryData<NotificationUnreadCounts>(
         queryKeys.notificationUnreadCounts(),
       );
@@ -752,9 +764,9 @@ export function useMarkAllNotificationsViewed() {
         queryClient.cancelQueries({ queryKey: queryKeys.notificationUnreadCounts() }),
       ]);
 
-      const previousList = queryClient.getQueryData<InfiniteData<PaginatedResult<NotificationItem>>>(
-        queryKeys.notifications(),
-      );
+      const previousList = queryClient.getQueryData<
+        InfiniteData<PaginatedResult<NotificationItem>>
+      >(queryKeys.notifications());
       const previousCounts = queryClient.getQueryData<NotificationUnreadCounts>(
         queryKeys.notificationUnreadCounts(),
       );
@@ -868,23 +880,37 @@ export function useMemberProfile(username?: string) {
   });
 }
 
-export function useMemberTopics(username?: string, enabled = true) {
+export function useMemberTopics(username?: string, enabled = true, knownTotal?: number) {
   return useInfiniteQuery({
     queryKey: queryKeys.memberTopics(username ?? ''),
     queryFn: ({ pageParam }) => members.topics(username!, pageParam),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    getNextPageParam: (lastPage) => {
+      if (lastPage.items.length === 0) return undefined;
+      if (lastPage.hasMore) return lastPage.page + 1;
+      if (typeof knownTotal === 'number' && lastPage.page * 15 < knownTotal) {
+        return lastPage.page + 1;
+      }
+      return undefined;
+    },
     enabled: Boolean(username) && enabled,
     staleTime: QUERY_STALE_TIME.FEED,
   });
 }
 
-export function useMemberReplies(username?: string, enabled = true) {
+export function useMemberReplies(username?: string, enabled = true, knownTotal?: number) {
   return useInfiniteQuery({
     queryKey: queryKeys.memberReplies(username ?? ''),
     queryFn: ({ pageParam }) => members.replies(username!, pageParam),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    getNextPageParam: (lastPage) => {
+      if (lastPage.items.length === 0) return undefined;
+      if (lastPage.hasMore) return lastPage.page + 1;
+      if (typeof knownTotal === 'number' && lastPage.page * 15 < knownTotal) {
+        return lastPage.page + 1;
+      }
+      return undefined;
+    },
     enabled: Boolean(username) && enabled,
     staleTime: QUERY_STALE_TIME.FEED,
   });
@@ -992,11 +1018,11 @@ export function useToggleFollowMember(username: string) {
   });
 }
 
-export function useSearchTopics(query: string, sort: SearchSortMode = 'sumup') {
+export function useSearchTopics(query: string) {
   const trimmed = query.trim();
   return useInfiniteQuery({
-    queryKey: queryKeys.searchTopics(trimmed, sort),
-    queryFn: ({ pageParam }) => search.topics(trimmed, pageParam, sort),
+    queryKey: queryKeys.searchTopics(trimmed),
+    queryFn: ({ pageParam }) => search.topics(trimmed, pageParam),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     enabled: trimmed.length > 0,
@@ -1008,13 +1034,28 @@ export function useSearchTopics(query: string, sort: SearchSortMode = 'sumup') {
 export function useMessageThread(peerUid: number) {
   const { hasWebSession } = useAuth();
   const queryClient = useQueryClient();
+  const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (invalidateTimerRef.current) {
+        clearTimeout(invalidateTimerRef.current);
+        invalidateTimerRef.current = null;
+      }
+    };
+  }, []);
+
   return useQuery({
     queryKey: queryKeys.messageThread(peerUid),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const data = await messages.thread(peerUid);
-      if (data.messages.some((m) => !m.isMine && !m.viewed)) {
+      if (!signal.aborted && data.messages.some((m) => !m.isMine && !m.viewed)) {
         noteUnreadStateMutated();
-        setTimeout(() => {
+        if (invalidateTimerRef.current) {
+          clearTimeout(invalidateTimerRef.current);
+        }
+        invalidateTimerRef.current = setTimeout(() => {
+          invalidateTimerRef.current = null;
           void queryClient.invalidateQueries({ queryKey: queryKeys.notificationUnreadCounts() });
           void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
         }, 600);

@@ -40,10 +40,7 @@ import {
   showActionMenu,
   showReportReasonSheet,
 } from '@/utils/moderationActions';
-import {
-  resolveProfileCover,
-  useProfileCoverPreference,
-} from '@/utils/profileCoverTheme';
+import { resolveProfileCover, useProfileCoverPreference } from '@/utils/profileCoverTheme';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { toastError, toastSuccess } from '@/utils/toast';
 
@@ -223,7 +220,7 @@ export function MemberProfileContent({
     error: topicsError,
     refetch: refetchTopics,
     fetchNextPage: fetchMoreTopics,
-  } = useMemberTopics(username);
+  } = useMemberTopics(username, true, member?.nPost);
 
   const topics = useMemo<TopicSummary[]>(() => {
     if (!isOwnProfile && isBlocked) return [];
@@ -247,7 +244,7 @@ export function MemberProfileContent({
     error: repliesError,
     refetch: refetchReplies,
     fetchNextPage: fetchMoreReplies,
-  } = useMemberReplies(username);
+  } = useMemberReplies(username, true, member?.nComment);
 
   const replies = useMemo<MemberReplyItem[]>(() => {
     if (!isOwnProfile && isBlocked) return [];

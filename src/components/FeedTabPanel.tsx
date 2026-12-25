@@ -24,10 +24,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useDevicePrefs } from '@/store/devicePrefs';
 import { useModeration } from '@/store/ModerationProvider';
 import { filterTopicList } from '@/utils/topicListFilter';
-import {
-  isChallengeRequiredError,
-  openChallengeVerificationPage,
-} from '@/utils/challengeRecovery';
+import { isChallengeRequiredError, openChallengeVerificationPage } from '@/utils/challengeRecovery';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { subscribeHomeTabRetap } from '@/utils/homeTabRetapBus';
@@ -37,13 +34,46 @@ import { ensureTabBarScrollViewBound } from '@/utils/tabBarScrollSync';
 /** 非热门 Tab 下拉刷新时，联动刷新顶部「今日热议」的最小冷却间隔，避免连续下拉触发限流 */
 const HOT_PULL_REFRESH_COOLDOWN_MS = 30 * 1000;
 
+const topicKeyExtractor = (item: TopicSummary) => String(item.id);
+
+interface FeedUpdatesHostProps {
+  feedKey: string;
+  firstPage: readonly TopicSummary[] | undefined;
+  dataUpdatedAt: number;
+  enabled: boolean;
+  onPressRefresh: () => void;
+}
+
+/**
+ * 独立承载 useFeedUpdateCheck 与顶部「有新内容」胶囊，
+ * 将轮询状态与 5s 自动收起重渲染隔离在主列表之外，切换板块时避免重建整张列表。
+ */
+const FeedUpdatesHost = React.memo(function FeedUpdatesHost({
+  feedKey,
+  firstPage,
+  dataUpdatedAt,
+  enabled,
+  onPressRefresh,
+}: FeedUpdatesHostProps) {
+  const feedUpdates = useFeedUpdateCheck(feedKey, firstPage, dataUpdatedAt, enabled);
+  if (!feedUpdates) return null;
+  return (
+    <FeedUpdatesBanner
+      count={feedUpdates.count}
+      updateKey={feedUpdates.fetchedAt}
+      onPress={onPressRefresh}
+      onDismiss={feedUpdates.dismiss}
+    />
+  );
+});
+
 interface FeedTabPanelProps {
   feedKey: string;
   selectedTopicId?: number | null;
   onSelectTopic?: (topic: TopicSummary) => void;
 }
 
-export function FeedTabPanel({
+export const FeedTabPanel = React.memo(function FeedTabPanel({
   feedKey,
   selectedTopicId = null,
   onSelectTopic,
@@ -125,13 +155,6 @@ export function FeedTabPanel({
     !error &&
     !emptyFill.capped;
 
-  const feedUpdates = useFeedUpdateCheck(
-    feedKey,
-    data?.pages[0]?.items,
-    dataUpdatedAt,
-    ready && !onSelectTopic,
-  );
-
   const handleShowFeedUpdates = useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
     void refetch();
@@ -159,13 +182,48 @@ export function FeedTabPanel({
 
   const handleOpenTopic = useOpenTopic(onSelectTopic);
 
-  const handleOpenNode = (nodeName: string) => {
+  const handleOpenNode = useCallback((nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
-  };
+  }, []);
 
-  const handleOpenMember = (username: string) => {
+  const handleOpenMember = useCallback((username: string) => {
     router.push({ pathname: '/member/[username]', params: { username } });
-  };
+  }, []);
+
+  const listStyle = useMemo(() => ({ backgroundColor: colors.canvas }), [colors.canvas]);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
+      { paddingBottom: insets.bottom + spacing.lg },
+    ],
+    [insets.bottom, viewMode],
+  );
+
+  const handleScrollBeginDrag = useCallback(() => {
+    if (autoMinimizeTabBar) {
+      ensureTabBarScrollViewBound();
+    }
+  }, [autoMinimizeTabBar]);
+
+  const renderTopicItem = useCallback(
+    ({ item }: { item: TopicSummary }) => (
+      <SwipeableTopicCard
+        topic={item}
+        selected={selectedTopicId === item.id}
+        onPress={handleOpenTopic}
+        onPressNode={handleOpenNode}
+        onPressMember={handleOpenMember}
+      />
+    ),
+    [handleOpenMember, handleOpenNode, handleOpenTopic, selectedTopicId],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [error, fetchNextPage, hasNextPage, isFetchingNextPage, isRefetching]);
 
   const list = (
     <TabLegendList
@@ -173,34 +231,15 @@ export function FeedTabPanel({
       renderScrollComponent={renderFeedScrollView}
       data={topics}
       extraData={selectedTopicId}
-      keyExtractor={(item) => String(item.id)}
+      keyExtractor={topicKeyExtractor}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 116 : 84}
-      style={{ backgroundColor: colors.canvas }}
-      contentContainerStyle={[
-        viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
-        { paddingBottom: insets.bottom + spacing.lg },
-      ]}
+      style={listStyle}
+      contentContainerStyle={listContentContainerStyle}
       refreshControl={refreshControl}
-      onScrollBeginDrag={() => {
-        if (autoMinimizeTabBar) {
-          ensureTabBarScrollViewBound();
-        }
-      }}
-      renderItem={({ item }) => (
-        <SwipeableTopicCard
-          topic={item}
-          selected={selectedTopicId === item.id}
-          onPress={handleOpenTopic}
-          onPressNode={handleOpenNode}
-          onPressMember={handleOpenMember}
-        />
-      )}
-      onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
-          void fetchNextPage({ cancelRefetch: false });
-        }
-      }}
+      onScrollBeginDrag={handleScrollBeginDrag}
+      renderItem={renderTopicItem}
+      onEndReached={handleEndReached}
       onEndReachedThreshold={1.2}
       ListEmptyComponent={
         isLoading ||
@@ -255,13 +294,17 @@ export function FeedTabPanel({
         onHidden={clearFeedback}
         followCollapsibleHeader
       />
-      {feedUpdates ? (
-        <FeedUpdatesBanner count={feedUpdates} onPress={handleShowFeedUpdates} />
-      ) : null}
+      <FeedUpdatesHost
+        feedKey={feedKey}
+        firstPage={data?.pages[0]?.items}
+        dataUpdatedAt={dataUpdatedAt}
+        enabled={ready && !onSelectTopic}
+        onPressRefresh={handleShowFeedUpdates}
+      />
       {ready && <AdjacentFeedPrefetch feedKey={feedKey} />}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cardListContent: {

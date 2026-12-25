@@ -140,9 +140,7 @@ export function ServicesAndCheckinSection({
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[typography.body, { color: colors.textPrimary }]}>随机试试手气</Text>
             <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-              {autoCheckinRandomMode
-                ? '当前：随机抽取每日鸡腿奖励'
-                : '当前：固定领取保底 5 个鸡腿'}
+              {autoCheckinRandomMode ? '当前：随机抽取每日鸡腿奖励' : '当前：固定领取保底 5 个鸡腿'}
             </Text>
           </View>
           <Switch

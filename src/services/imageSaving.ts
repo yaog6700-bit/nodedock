@@ -86,13 +86,23 @@ export async function prepareLocalImageFile(rawUri: string): Promise<File> {
     const raster = getCachedRasterizedSvg(rawUri) ?? (await ensureRasterizedSvgUri(rawUri));
     if (raster?.uri?.startsWith('file://')) {
       const pngFile = new File(raster.uri);
-      if (pngFile.exists) return pngFile;
+      if (pngFile.exists && (pngFile.size ?? 0) > 0) return pngFile;
     }
+    throw new Error('SVG 矢量图转换失败，请稍后重试');
   }
 
   const dir = exportDirectory();
   const target = new File(dir, exportFileName(rawUri));
-  if (target.exists) return target;
+  if (target.exists) {
+    if ((target.size ?? 0) > 0) {
+      return target;
+    }
+    try {
+      target.delete();
+    } catch {
+      // ignore cleanup error for empty leftover file
+    }
+  }
 
   if (rawUri.startsWith('data:')) {
     const base64 = rawUri.slice(rawUri.indexOf(',') + 1);

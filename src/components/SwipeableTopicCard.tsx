@@ -18,10 +18,7 @@ import { useModeration } from '@/store/ModerationProvider';
 import { useReadLater } from '@/store/readLater';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
-import {
-  NativeTopicContextMenuView,
-  type NativeTopicMenuActionType,
-} from '@/utils/cookieBridge';
+import { NativeTopicContextMenuView, type NativeTopicMenuActionType } from '@/utils/cookieBridge';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 type BaseTopicCardProps = React.ComponentProps<typeof TopicCard>;
@@ -29,6 +26,11 @@ type BaseTopicCardProps = React.ComponentProps<typeof TopicCard>;
 export interface SwipeableTopicCardProps extends BaseTopicCardProps {
   /** 在没有多标签横滑切换的页面（如单节点详情页），即使首页关闭了卡片左滑也可保持左滑操作可用 */
   alwaysAllowSwipe?: boolean;
+  /** 可选附加的红色破坏性左滑按钮（如浏览历史页的「删除记录」） */
+  destructiveSwipeAction?: {
+    label: string;
+    onPress: () => void;
+  };
 }
 
 const ACTION_WIDTH = 74;
@@ -55,7 +57,11 @@ export function SwipeableTopicCard(props: SwipeableTopicCardProps) {
   return <SwipeableTopicCardInner key={props.topic.id} {...props} />;
 }
 
-function SwipeableTopicCardInner({ alwaysAllowSwipe = false, ...cardProps }: SwipeableTopicCardProps) {
+function SwipeableTopicCardInner({
+  alwaysAllowSwipe = false,
+  destructiveSwipeAction,
+  ...cardProps
+}: SwipeableTopicCardProps) {
   const { topic, onPress, onLongPress } = cardProps;
   const { viewMode } = useAppTheme();
   const { listSwipeActions } = useDevicePrefs();
@@ -251,29 +257,30 @@ function SwipeableTopicCardInner({ alwaysAllowSwipe = false, ...cardProps }: Swi
   const useNativeContextMenu = Boolean(NativeTopicContextMenuView && !onLongPress);
   const isCardMode = viewMode === 'card';
 
-  const cardElement = useNativeContextMenu && NativeTopicContextMenuView ? (
-    <NativeTopicContextMenuView
-      inReadLater={inReadLater}
-      isCollected={isCollected}
-      isRead={isRead}
-      isCardMode={isCardMode}
-      menuEnabled
-      onMenuVisibilityChange={(e) => {
-        menuCooldownUntilRef.current = e.nativeEvent.visible
-          ? Number.MAX_SAFE_INTEGER
-          : Date.now() + 260;
-      }}
-      onMenuAction={(e) => handleNativeMenuAction(e.nativeEvent.action)}
-    >
-      <TopicCard {...cardProps} onPress={handleGuardedPress} />
-    </NativeTopicContextMenuView>
-  ) : (
-    <TopicCard
-      {...cardProps}
-      onPress={handleGuardedPress}
-      onLongPress={handleFallbackLongPress}
-    />
-  );
+  const cardElement =
+    useNativeContextMenu && NativeTopicContextMenuView ? (
+      <NativeTopicContextMenuView
+        inReadLater={inReadLater}
+        isCollected={isCollected}
+        isRead={isRead}
+        isCardMode={isCardMode}
+        menuEnabled
+        onMenuVisibilityChange={(e) => {
+          menuCooldownUntilRef.current = e.nativeEvent.visible
+            ? Number.MAX_SAFE_INTEGER
+            : Date.now() + 260;
+        }}
+        onMenuAction={(e) => handleNativeMenuAction(e.nativeEvent.action)}
+      >
+        <TopicCard {...cardProps} onPress={handleGuardedPress} />
+      </NativeTopicContextMenuView>
+    ) : (
+      <TopicCard
+        {...cardProps}
+        onPress={handleGuardedPress}
+        onLongPress={handleFallbackLongPress}
+      />
+    );
 
   const [actionsMounted, setActionsMounted] = useState(false);
 
@@ -310,6 +317,22 @@ function SwipeableTopicCardInner({ alwaysAllowSwipe = false, ...cardProps }: Swi
             onPress: handleMarkRead,
           } satisfies SwipeAction,
         ]),
+    ...(destructiveSwipeAction
+      ? [
+          {
+            key: 'destructive',
+            label: destructiveSwipeAction.label,
+            symbol: 'trash.fill',
+            icon: 'trash',
+            color: '#FF3B30',
+            onPress: () => {
+              closeSwipe();
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              destructiveSwipeAction.onPress();
+            },
+          } satisfies SwipeAction,
+        ]
+      : []),
   ];
 
   return (

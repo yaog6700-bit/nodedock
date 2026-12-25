@@ -10,13 +10,7 @@ import {
   Text,
   VStack,
 } from '@expo/ui/swift-ui';
-import {
-  bold,
-  font,
-  foregroundStyle,
-  listRowBackground,
-  tint,
-} from '@expo/ui/swift-ui/modifiers';
+import { bold, font, foregroundStyle, listRowBackground, tint } from '@expo/ui/swift-ui/modifiers';
 import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { Image as ExpoImage } from 'expo-image';
@@ -121,7 +115,7 @@ export const ABOUT_INTRO_TEXT =
 
 export function NativeAboutScreen() {
   const { colors } = useAppTheme();
-  const appVersion = Constants.expoConfig?.version ?? '1.0.6';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.8';
   const updateLabel = getCurrentUpdateLabel();
   const currentAppIcon = getCurrentAppIconAsset();
 

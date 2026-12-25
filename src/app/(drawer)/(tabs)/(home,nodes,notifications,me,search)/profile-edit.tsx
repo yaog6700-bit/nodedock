@@ -22,6 +22,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { AvatarImage } from '@/components/AvatarImage';
 import { EmptyState } from '@/components/EmptyState';
 import { SafeScreen } from '@/components/SafeScreen';
+import { NativeProfileEditScreen } from '@/components/settings/NativeProfileEditScreen';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -39,6 +40,13 @@ const BIO_MAX = 100;
 
 /** 编辑资料：简介、签名、个人介绍（Readme）和头像。 */
 export default function ProfileEditScreen() {
+  if (Platform.OS === 'ios') {
+    return <NativeProfileEditScreen />;
+  }
+  return <LegacyProfileEditScreen />;
+}
+
+function LegacyProfileEditScreen() {
   const { colors } = useAppTheme();
   const { hasWebSession, webSession, accountKey, updateSessionAvatar } = useAuth();
   const { data: currentMember } = useCurrentMember();

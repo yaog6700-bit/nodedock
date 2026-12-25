@@ -34,10 +34,7 @@ describe('基础文本工具', () => {
     expect(stripHtml(null)).toBe('');
   });
 
-  // 已知问题（测试时发现，未修改业务代码）：Date.parse 会先按「设备本地时区」解析
-  // 「2026-12-14 16:00」，导致下面专门按 UTC+8 处理的分支走不到。设备时区不是北京时间时，
-  // 时间会偏移。jest 固定以 UTC 运行（见 jest.global-setup.js），所以这里用 it.failing 记录。
-  it.failing('parseIsoOrDateToUnixSeconds 把无时区的日期按北京时间处理', () => {
+  it('parseIsoOrDateToUnixSeconds 把无时区的日期按北京时间处理', () => {
     expect(parseIsoOrDateToUnixSeconds('2026-12-14 16:00')).toBe(Date.UTC(2026, 11, 14, 8) / 1000);
   });
 

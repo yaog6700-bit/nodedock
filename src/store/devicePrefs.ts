@@ -19,6 +19,8 @@ export interface DevicePrefs {
   imageCacheLimitMB: number;
   showPinnedTopics: boolean;
   autoMinimizeTabBar: boolean;
+  clientBadgeStamp: boolean;
+  holidayEffects: boolean;
 }
 
 export const IMAGE_CACHE_LIMIT_OPTIONS = [0, 200, 500, 1000] as const;
@@ -31,11 +33,14 @@ const DEFAULT_PREFS: DevicePrefs = {
   imageCacheLimitMB: 0,
   showPinnedTopics: true,
   autoMinimizeTabBar: true,
+  clientBadgeStamp: true,
+  holidayEffects: true,
 };
 
 let snapshot: DevicePrefs = DEFAULT_PREFS;
 let loaded = false;
 let loadPromise: Promise<DevicePrefs> | null = null;
+let pendingOverrides: Partial<DevicePrefs> = {};
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -44,8 +49,7 @@ function emit() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!loaded) {
-    loaded = true;
+  if (!loaded && !loadPromise) {
     void loadDevicePrefs();
   }
   return () => {
@@ -59,10 +63,21 @@ function parseCacheLimit(raw: string | null): number {
 }
 
 export function loadDevicePrefs(): Promise<DevicePrefs> {
+  if (loaded) return Promise.resolve(snapshot);
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
-    const [wifiOnly, clipboard, swipe, silent, cacheLimit, showPinned, autoMinimize] =
-      await Promise.all([
+    try {
+      const [
+        wifiOnly,
+        clipboard,
+        swipe,
+        silent,
+        cacheLimit,
+        showPinned,
+        autoMinimize,
+        clientBadgeStamp,
+        holidayEffects,
+      ] = await Promise.all([
         getPrefItem(STORAGE_KEYS.IMAGE_WIFI_ONLY),
         getPrefItem(STORAGE_KEYS.CLIPBOARD_LINK_DETECT),
         getPrefItem(STORAGE_KEYS.LIST_SWIPE_ACTIONS),
@@ -70,19 +85,32 @@ export function loadDevicePrefs(): Promise<DevicePrefs> {
         getPrefItem(STORAGE_KEYS.IMAGE_CACHE_LIMIT_MB),
         getPrefItem(STORAGE_KEYS.SHOW_PINNED_TOPICS),
         getPrefItem(STORAGE_KEYS.AUTO_MINIMIZE_TAB_BAR),
+        getPrefItem(STORAGE_KEYS.CLIENT_BADGE_STAMP),
+        getPrefItem(STORAGE_KEYS.HOLIDAY_EFFECTS),
       ]);
-    snapshot = {
-      imageWifiOnly: wifiOnly === '1',
-      clipboardLinkDetect: clipboard !== '0',
-      listSwipeActions: swipe === '1',
-      silentChallengeVerify: silent !== '0',
-      imageCacheLimitMB: parseCacheLimit(cacheLimit),
-      showPinnedTopics: showPinned !== '0',
-      autoMinimizeTabBar: autoMinimize !== '0',
-    };
-    loaded = true;
-    emit();
-    return snapshot;
+      const diskPrefs: DevicePrefs = {
+        imageWifiOnly: wifiOnly === '1',
+        clipboardLinkDetect: clipboard !== '0',
+        listSwipeActions: swipe === '1',
+        silentChallengeVerify: silent !== '0',
+        imageCacheLimitMB: parseCacheLimit(cacheLimit),
+        showPinnedTopics: showPinned !== '0',
+        autoMinimizeTabBar: autoMinimize !== '0',
+        clientBadgeStamp: clientBadgeStamp !== '0',
+        holidayEffects: holidayEffects !== '0',
+      };
+      snapshot = {
+        ...diskPrefs,
+        ...pendingOverrides,
+      };
+      pendingOverrides = {};
+      loaded = true;
+      emit();
+      return snapshot;
+    } catch (err) {
+      loadPromise = null;
+      throw err;
+    }
   })();
   return loadPromise;
 }
@@ -92,6 +120,9 @@ export function getDevicePrefs(): DevicePrefs {
 }
 
 function update(patch: Partial<DevicePrefs>, key: string, value: string) {
+  if (!loaded) {
+    pendingOverrides = { ...pendingOverrides, ...patch };
+  }
   snapshot = { ...snapshot, ...patch };
   emit();
   void setPrefItem(key, value);
@@ -127,11 +158,15 @@ export function setShowPinnedTopics(enabled: boolean): void {
 }
 
 export function setAutoMinimizeTabBar(enabled: boolean): void {
-  update(
-    { autoMinimizeTabBar: enabled },
-    STORAGE_KEYS.AUTO_MINIMIZE_TAB_BAR,
-    enabled ? '1' : '0',
-  );
+  update({ autoMinimizeTabBar: enabled }, STORAGE_KEYS.AUTO_MINIMIZE_TAB_BAR, enabled ? '1' : '0');
+}
+
+export function setClientBadgeStamp(enabled: boolean): void {
+  update({ clientBadgeStamp: enabled }, STORAGE_KEYS.CLIENT_BADGE_STAMP, enabled ? '1' : '0');
+}
+
+export function setHolidayEffects(enabled: boolean): void {
+  update({ holidayEffects: enabled }, STORAGE_KEYS.HOLIDAY_EFFECTS, enabled ? '1' : '0');
 }
 
 export function useDevicePrefs(): DevicePrefs {

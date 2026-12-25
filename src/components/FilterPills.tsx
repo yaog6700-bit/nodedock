@@ -10,11 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { parseCategoryChipLabel } from '@/utils/categoryChipLabel';
@@ -109,11 +105,7 @@ function FilterChipItem({
     >
       <Animated.View
         pointerEvents="none"
-        style={[
-          styles.chipActiveFill,
-          { backgroundColor: activeFillBg },
-          activeOverlayStyle,
-        ]}
+        style={[styles.chipActiveFill, { backgroundColor: activeFillBg }, activeOverlayStyle]}
       />
 
       <View style={styles.chipContentRow}>
@@ -181,20 +173,10 @@ export function FilterPills({
   const activeIndex = options.findIndex((opt) => opt.key === selectedKey);
 
   const useCustomAccent = accentColor !== 'default';
-  const activeFillBg = useCustomAccent
-    ? colors.brand
-    : colors.isDark
-      ? '#F2F2F7'
-      : '#1C1C1E';
-  const activeTextColor = useCustomAccent
-    ? '#FFFFFF'
-    : colors.isDark
-      ? '#1C1C1E'
-      : '#FFFFFF';
+  const activeFillBg = useCustomAccent ? colors.brand : colors.isDark ? '#F2F2F7' : '#1C1C1E';
+  const activeTextColor = useCustomAccent ? '#FFFFFF' : colors.isDark ? '#1C1C1E' : '#FFFFFF';
 
-  const inactiveFillBg = colors.isDark
-    ? 'rgba(255, 255, 255, 0.075)'
-    : 'rgba(118, 118, 128, 0.10)';
+  const inactiveFillBg = colors.isDark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(118, 118, 128, 0.10)';
   const inactiveBorderColor = colors.isDark
     ? 'rgba(255, 255, 255, 0.10)'
     : 'rgba(60, 60, 67, 0.07)';

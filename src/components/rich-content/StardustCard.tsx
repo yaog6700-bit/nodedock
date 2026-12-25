@@ -175,12 +175,7 @@ export function StardustCard({
               {noteText}
             </Text>
 
-            <View
-              style={[
-                styles.actionPill,
-                isCompletedOneTime ? styles.actionPillDone : null,
-              ]}
-            >
+            <View style={[styles.actionPill, isCompletedOneTime ? styles.actionPillDone : null]}>
               {openingPayment ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
@@ -192,11 +187,7 @@ export function StardustCard({
                     {isCompletedOneTime ? '已参与' : '星辰收付'}
                   </Text>
                   {!isCompletedOneTime ? (
-                    <Ionicons
-                      name="chevron-forward"
-                      size={11}
-                      color="rgba(255, 255, 255, 0.85)"
-                    />
+                    <Ionicons name="chevron-forward" size={11} color="rgba(255, 255, 255, 0.85)" />
                   ) : null}
                 </>
               )}
@@ -217,7 +208,11 @@ export function StardustCard({
           </Text>
         ) : isLoading && !status ? (
           <View style={styles.footerInlineRow}>
-            <ActivityIndicator size="small" color={colors.textTertiary} style={styles.footerSpinner} />
+            <ActivityIndicator
+              size="small"
+              color={colors.textTertiary}
+              style={styles.footerSpinner}
+            />
             <Text style={[styles.footerText, { color: colors.textTertiary }]}>
               正在读取星辰流水…
             </Text>
@@ -232,8 +227,7 @@ export function StardustCard({
         ) : status ? (
           <View style={styles.footerInlineRow}>
             <Text style={[styles.footerText, { color: colors.textSecondary }]}>
-              {status.paid ? '已参与 · ' : '未参与 · '}
-              共{' '}
+              {status.paid ? '已参与 · ' : '未参与 · '}共{' '}
               <Text style={[styles.footerCountHighlight, { color: greenHighlight }]}>
                 {countLabel}
               </Text>{' '}

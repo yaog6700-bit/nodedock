@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 interface TabBarScrollSyncNativeModule {
   syncActiveScrollView(): void;
   forceSyncActiveScrollView?(): void;
+  scrollActiveScrollViewToTop?(): void;
 }
 
 const nativeModule =
@@ -21,5 +22,14 @@ export function syncTabBarScrollView(options?: { force?: boolean }): void {
     nativeModule.syncActiveScrollView();
   } catch {
     // Graceful no-op when native module isn't linked in the current binary
+  }
+}
+
+export function nativeScrollActiveTabToTop(): void {
+  if (!nativeModule || typeof nativeModule.scrollActiveScrollViewToTop !== 'function') return;
+  try {
+    nativeModule.scrollActiveScrollViewToTop();
+  } catch {
+    // Graceful no-op
   }
 }

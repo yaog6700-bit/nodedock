@@ -80,10 +80,7 @@ export function NativeNodeImageConfigScreen() {
 
     if (canPresentNativeNodeImageAuth()) {
       try {
-        const extractedKey = await presentNativeNodeImageAuth(
-          WEB_USER_AGENT,
-          webSession?.cookie,
-        );
+        const extractedKey = await presentNativeNodeImageAuth(WEB_USER_AGENT, webSession?.cookie);
         if (extractedKey && extractedKey.trim()) {
           await applyExtractedKey(extractedKey);
         }
@@ -184,7 +181,8 @@ export function NativeNodeImageConfigScreen() {
                   foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
                 ]}
               >
-                复用当前已登录的 NodeSeek 账号联合登录 NodeImage 官方配套图床，自动获取并保存专属 X-API-Key。
+                复用当前已登录的 NodeSeek 账号联合登录 NodeImage 官方配套图床，自动获取并保存专属
+                X-API-Key。
               </Text>
             }
           >

@@ -1,9 +1,6 @@
 import * as Burnt from 'burnt';
 
-import {
-  dismissNativeOdysseusToast,
-  showNativeOdysseusToast,
-} from '../../modules/cookie-bridge';
+import { dismissNativeOdysseusToast, showNativeOdysseusToast } from '../../modules/cookie-bridge';
 
 interface ToastSuccessOptions {
   message?: string;

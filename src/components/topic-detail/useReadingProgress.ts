@@ -85,9 +85,7 @@ export function useReadingProgress({
   const reached = banner.topicId === topicId && banner.reached;
 
   const handleViewableItemsChanged = useCallback(
-    (
-      info: OnViewableItemsChangedInfo<{ floor: number; reply?: { isPinnedCopy?: boolean } }>,
-    ) => {
+    (info: OnViewableItemsChangedInfo<{ floor: number; reply?: { isPinnedCopy?: boolean } }>) => {
       onViewableItemsChanged(info);
       // 只看楼主时看不全所有回复，不记录；基准读完之前也不记录
       if (opOnly || trackingTopicRef.current !== topicId) return;

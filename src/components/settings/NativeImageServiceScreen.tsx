@@ -152,10 +152,7 @@ export function NativeImageServiceScreen() {
               </Text>
             }
           >
-            <Toggle
-              isOn={enabled}
-              onIsOnChange={(next) => void handleToggleEnabled(next)}
-            >
+            <Toggle isOn={enabled} onIsOnChange={(next) => void handleToggleEnabled(next)}>
               <SettingsIconTitle
                 title="启用热议海报封面"
                 systemName="photo.artframe"
@@ -168,11 +165,7 @@ export function NativeImageServiceScreen() {
                 isOn={useCustomServer}
                 onIsOnChange={(next) => void handleToggleCustomServer(next)}
               >
-                <SettingsIconTitle
-                  title="自定义取图地址"
-                  systemName="server.rack"
-                  color="indigo"
-                />
+                <SettingsIconTitle title="自定义取图地址" systemName="server.rack" color="indigo" />
               </Toggle>
             ) : null}
           </Section>
@@ -228,10 +221,7 @@ export function NativeImageServiceScreen() {
                   </HStack>
                 </Button>
 
-                <Button
-                  onPress={() => void handleSave()}
-                  modifiers={[disabled(!validation.valid)]}
-                >
+                <Button onPress={() => void handleSave()} modifiers={[disabled(!validation.valid)]}>
                   <HStack spacing={12}>
                     <SettingsIcon systemName="checkmark.circle.fill" color="green" />
                     <Text
@@ -273,10 +263,7 @@ export function NativeImageServiceScreen() {
                   {resolvedPreviewUrl ?? '输入包含 {id} 的取图地址后显示预览'}
                 </Text>
 
-                <Button
-                  onPress={handleTestPreview}
-                  modifiers={[disabled(!resolvedPreviewUrl)]}
-                >
+                <Button onPress={handleTestPreview} modifiers={[disabled(!resolvedPreviewUrl)]}>
                   <HStack spacing={12}>
                     <SettingsIcon systemName="eye.fill" color="cyan" />
                     <Text modifiers={[foregroundStyle(colors.brand)]}>请求测试预览图</Text>

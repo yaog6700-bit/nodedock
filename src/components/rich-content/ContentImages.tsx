@@ -16,6 +16,7 @@ import {
   NativeMediaContextMenu,
   runNativeMediaAction,
 } from '@/components/rich-content/NativeMediaContextMenu';
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import {
   isSmallEmojiSize,
   MAX_IMAGE_HEIGHT,
@@ -47,16 +48,21 @@ import {
 
 const STICKER_DEFAULT_SIZE = 42;
 const STICKER_MAX_SIZE = 52;
-const REPORT_URL_HINT_REGEX = /(?:^|\.)(?:check\.place|nodequality\.com|tcpquality\.[a-z0-9.-]+)$/i;
+const REPORT_URL_HINT_REGEX =
+  /(?:^|\.)(?:check\.place|nodequality\.(?:com|org)|tcpquality\.[a-z0-9.-]+)$/i;
 
-function isReportStyleImageUrl(rawUri: string, isSvg: boolean, isAnsiTerminal: boolean): boolean {
-  if (isSvg || isAnsiTerminal) return true;
+function isReportHostImageUrl(rawUri: string): boolean {
   try {
     const host = new URL(rawUri).hostname.toLowerCase();
     return REPORT_URL_HINT_REGEX.test(host);
   } catch {
-    return /check\.place|nodequality\.com|tcpquality\./i.test(rawUri);
+    return /check\.place|nodequality\.(?:com|org)|tcpquality\./i.test(rawUri);
   }
+}
+
+function isReportStyleImageUrl(rawUri: string, isSvg: boolean, isAnsiTerminal: boolean): boolean {
+  if (isSvg || isAnsiTerminal) return true;
+  return isReportHostImageUrl(rawUri);
 }
 
 interface BlockImageProps {
@@ -72,7 +78,7 @@ interface BlockImageProps {
 }
 
 export function BlockImage({
-  uri,
+  uri: rawUri,
   allUris,
   alt,
   maxWidth,
@@ -81,13 +87,15 @@ export function BlockImage({
   onMeasure,
   onPress,
 }: BlockImageProps) {
+  const uri = upgradeInsecureImageUrl(rawUri);
   const { colors, typography, contentImageMode } = useAppTheme();
   const cookieVersion = useNodeSeekCookieVersion();
   const isSticker = isNodeSeekStickerUrl(uri);
   const isAnsiTerminal = !isSticker && isAnsiTerminalImageUrl(uri);
   const isSvg = !isSticker && !isAnsiTerminal && isSvgImageUrl(uri);
+  const isReportHost = !isSticker && !isAnsiTerminal && isReportHostImageUrl(uri);
   const useNativeAnsiRender = isAnsiTerminal && canNativeRenderAnsiTerminal();
-  const useNativeSvgRaster = isSvg && canNativeRasterizeSvg();
+  const useNativeSvgRaster = (isSvg || isReportHost) && canNativeRasterizeSvg();
   const initialAnsiHit = useNativeAnsiRender ? getCachedRenderedAnsiTerminal(uri) : undefined;
   const initialSvgHit = useNativeSvgRaster ? getCachedRasterizedSvg(uri) : undefined;
   const initialNativeHit = initialAnsiHit ?? initialSvgHit;
@@ -97,7 +105,17 @@ export function BlockImage({
   const [recovering, setRecovering] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const mountedRef = useRef(true);
+  const latestUriRef = useRef(uri);
+  latestUriRef.current = uri;
   const menuCooldownUntilRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const autoLoadAllowed = useImageAutoLoadAllowed();
   const [forceLoad, setForceLoad] = useState(false);
   // 每次「点击重试」加一，作为 Image 的 key 强制重新请求（失败结果本身不会进缓存）
@@ -168,7 +186,15 @@ export function BlockImage({
     return () => {
       cancelled = true;
     };
-  }, [useNativeSvgRaster, shouldLoadImage, overrideUri, svgRasterFallback, uri, retryCount, onMeasure]);
+  }, [
+    useNativeSvgRaster,
+    shouldLoadImage,
+    overrideUri,
+    svgRasterFallback,
+    uri,
+    retryCount,
+    onMeasure,
+  ]);
 
   const handleLoad = (event: ImageLoadEventData) => {
     setLoaded(true);
@@ -187,8 +213,12 @@ export function BlockImage({
       setFailed(true);
       return;
     }
+    const targetUri = uri;
     setRecovering(true);
-    void recoverSvgOrProtectedImageUri(uri).then((recovered) => {
+    void recoverSvgOrProtectedImageUri(targetUri).then((recovered) => {
+      if (!mountedRef.current || latestUriRef.current !== targetUri) {
+        return;
+      }
       if (recovered) {
         setOverrideUri(recovered);
       } else {
@@ -236,14 +266,14 @@ export function BlockImage({
         </Pressable>
         <Pressable
           hitSlop={8}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              const ansiSrc = isAnsiTerminal ? getAnsiTerminalSource(uri) : undefined;
-              const externalTarget = ansiSrc ? extractReportUrlFromAnsi(ansiSrc) : uri;
-              if (externalTarget) {
-                void openExternalUrl(externalTarget);
-              }
-            }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            const ansiSrc = isAnsiTerminal ? getAnsiTerminalSource(uri) : undefined;
+            const externalTarget = ansiSrc ? extractReportUrlFromAnsi(ansiSrc) : uri;
+            if (externalTarget) {
+              void openExternalUrl(externalTarget);
+            }
+          }}
           accessibilityRole="button"
           accessibilityLabel="在浏览器中打开图片"
         >
@@ -399,9 +429,9 @@ export function BlockImage({
   }
 
   const source = overrideUri?.startsWith('data:')
-    ? { uri: overrideUri, cacheKey: `${uri}#svg` }
+    ? { uri: overrideUri, cacheKey: `${uri}#svg-v4` }
     : overrideUri?.startsWith('file:')
-      ? { uri: overrideUri, cacheKey: `${uri}#png` }
+      ? { uri: overrideUri, cacheKey: `${uri}#png-v4` }
       : buildNodeSeekImageSource(overrideUri ?? uri);
 
   if (isSticker) {
@@ -420,8 +450,7 @@ export function BlockImage({
     );
   }
 
-  const actionUri =
-    overrideUri && /^https?:\/\//i.test(overrideUri) ? overrideUri : uri;
+  const actionUri = overrideUri && /^https?:\/\//i.test(overrideUri) ? overrideUri : uri;
 
   const handleFallbackLongPress = () => {
     if (Platform.OS === 'ios' || isSmall) return;
@@ -435,8 +464,7 @@ export function BlockImage({
         ? [
             {
               label: `保存全部 ${allUris.length} 张`,
-              onPress: () =>
-                runNativeMediaAction({ action: 'saveAll', uri: actionUri, allUris }),
+              onPress: () => runNativeMediaAction({ action: 'saveAll', uri: actionUri, allUris }),
             },
           ]
         : []),

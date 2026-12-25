@@ -75,6 +75,9 @@ export async function checkTarget(
     // 只在收到响应头时计时，接近 TTFB；正文仅用于识别质询页
     const latencyMs = Math.max(0, Math.round(now() - started));
     const body = target.key === 'site' ? await res.text().catch(() => '') : '';
+    if (target.key !== 'site') {
+      void res.body?.cancel?.().catch(() => {});
+    }
     const challenged =
       target.key === 'site' && isCloudflareChallengeHtml(body, res.headers.get('cf-mitigated'));
     const verdict: SelfCheckVerdict = challenged

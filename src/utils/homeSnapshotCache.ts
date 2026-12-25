@@ -47,10 +47,7 @@ export interface HomeSnapshotV1 {
 
 export interface HomeSnapshotKeyBuilders {
   trendingKey: QueryKey;
-  feedKey: (
-    feedKey: string,
-    scope: { isAuthenticated: boolean; accountKey: string },
-  ) => QueryKey;
+  feedKey: (feedKey: string, scope: { isAuthenticated: boolean; accountKey: string }) => QueryKey;
 }
 
 function decodePreviewEntities(input: string): string {
@@ -309,10 +306,7 @@ export function seedHomeSnapshotToQueryClient(
     return outcome;
   }
 
-  if (
-    snapshot.trending?.items.length &&
-    queryClient.getQueryData(keys.trendingKey) === undefined
-  ) {
+  if (snapshot.trending?.items.length && queryClient.getQueryData(keys.trendingKey) === undefined) {
     queryClient.setQueryData<PaginatedResult<TopicSummary>>(keys.trendingKey, snapshot.trending, {
       updatedAt: SNAPSHOT_STALE_UPDATED_AT,
     });

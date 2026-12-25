@@ -19,9 +19,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { members } from '@/api';
 import { fetchMemberProfileDetail, memberAvatarUrl } from '@/api/account';
 import { AvatarImage } from '@/components/AvatarImage';
+import { ClientIconBadge } from '@/components/ClientIconBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { RoleBadges } from '@/components/RoleBadges';
 import { useAuth } from '@/store/AuthProvider';
+import { useRecordedClientBadgeUser } from '@/store/clientBadgeStore';
+import { useDevicePrefs } from '@/store/devicePrefs';
 import { formatJoinDays, useCachedMemberMeta } from '@/store/memberMetaCache';
 import {
   getUserTagColorPreset,
@@ -92,13 +95,19 @@ function MemberQuickCardSheet({
   const { colors, typography } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { isAuthenticated, webSession } = useAuth();
+  const { clientBadgeStamp } = useDevicePrefs();
+  const recordedClientUser = useRecordedClientBadgeUser(target.username);
+  const isNodeDockUser = Boolean(
+    recordedClientUser ||
+    (clientBadgeStamp &&
+      webSession?.username &&
+      target.username.trim().toLowerCase() === webSession.username.trim().toLowerCase()),
+  );
   const cachedMeta = useCachedMemberMeta(target.username);
   const existingTag = useUserTag(target.username);
 
   const [loadingInfo, setLoadingInfo] = useState(false);
-  const [resolvedUid, setResolvedUid] = useState<number | undefined>(
-    target.uid ?? cachedMeta?.uid,
-  );
+  const [resolvedUid, setResolvedUid] = useState<number | undefined>(target.uid ?? cachedMeta?.uid);
   const [tagLabel, setTagLabel] = useState(existingTag?.label ?? '');
   const [tagNote, setTagNote] = useState(existingTag?.note ?? '');
   const [tagColor, setTagColor] = useState<UserTagColorKey>(existingTag?.color ?? 'blue');
@@ -249,6 +258,7 @@ function MemberQuickCardSheet({
                   </Text>
                   {target.isPro ? <ProBadge /> : null}
                   <RoleBadges badges={target.badges} skipPro={Boolean(target.isPro)} />
+                  {isNodeDockUser ? <ClientIconBadge size={17} /> : null}
                 </View>
                 <View style={styles.subMetaRow}>
                   {effectiveUid ? (

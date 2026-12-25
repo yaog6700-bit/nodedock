@@ -30,15 +30,16 @@ import {
   useTopicDetail,
   useTopicReplies,
   invalidatePostPageCache,
+  isAbortError,
   NodeSeekApiError,
   queryKeys,
   type PaginatedResult,
   type Reply,
+  type TopicSummary,
 } from '@/api';
-import {
-  isChallengeRequiredError,
-  openChallengeVerificationPage,
-} from '@/utils/challengeRecovery';
+import { resolveInitialTopicAnchorPage } from '@/api/readingQueries';
+import { isChallengeRequiredError, openChallengeVerificationPage } from '@/utils/challengeRecovery';
+import { resolveTopicLoadErrorView } from '@/utils/topicAccessError';
 import { EditContentModal, type EditContentModalTarget } from '@/components/EditContentModal';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
@@ -55,7 +56,7 @@ import { TopicEmbeddedHeader } from '@/components/topic-detail/TopicEmbeddedHead
 import { NewRepliesDivider } from '@/components/topic-detail/NewRepliesDivider';
 import { ReadingBanners } from '@/components/topic-detail/ReadingBanners';
 import { TopicFindBar } from '@/components/topic-detail/TopicFindBar';
-import { TopicHeader } from '@/components/topic-detail/TopicHeader';
+import { TopicHeader, type ReplySortOrder } from '@/components/topic-detail/TopicHeader';
 import { TopicToolbars } from '@/components/topic-detail/TopicToolbars';
 import { styles } from '@/components/topic-detail/styles';
 import type { DisplayRow } from '@/components/topic-detail/types';
@@ -77,6 +78,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { prewarmNodeSeekActionPage } from '@/services/nodeseekWebActionBridge';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
+import { autoTrackTopicDrawsOnReply } from '@/store/luckyDrawsStore';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme, type ReplyDisplayMode } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -98,10 +100,7 @@ const HEADER_BACKDROP_HIDE_OFFSET = 8;
 const HEADER_BACKDROP_FEATHER_TAIL = 36;
 const VIEWABILITY_CONFIG = { viewAreaCoveragePercentThreshold: 10, minimumViewTime: 0 };
 
-function computeInitialAnchorPage(floor: number | null | undefined, perPage = 10): number {
-  if (!floor || floor <= perPage) return 1;
-  return Math.max(1, Math.ceil(floor / perPage));
-}
+export { resolveInitialTopicAnchorPage };
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -126,6 +125,8 @@ export function TopicDetailContent({
     typography,
     replyDisplayMode,
     setReplyDisplayMode,
+    replySortOrder: preferredReplySortOrder,
+    setReplySortOrder: setPreferredReplySortOrder,
   } = useAppTheme();
   const queryClient = useQueryClient();
   const { hasWebSession, webSession, accountKey, isAuthenticated } = useAuth();
@@ -168,8 +169,30 @@ export function TopicDetailContent({
   const lastScrollYRef = useRef<number | null>(null);
   const scrollDeltaRef = useRef(0);
 
+  const {
+    data: topic,
+    isLoading: isLoadingTopic,
+    isPlaceholderData: isTopicPreview,
+    isPaused: isTopicPaused,
+    error: topicError,
+    refetch: refetchTopic,
+  } = useTopicDetail(topicId);
+
   const [prevTopicId, setPrevTopicId] = useState(topicId);
-  const [anchorPage, setAnchorPage] = useState(() => computeInitialAnchorPage(initialFloor));
+  const [localSortOverride, setLocalSortOverride] = useState<ReplySortOrder | null>(() =>
+    initialFloor && initialFloor > 0 ? 'default' : null,
+  );
+  const replySortOrder: ReplySortOrder = localSortOverride ?? preferredReplySortOrder;
+  const [anchorPage, setAnchorPage] = useState(() =>
+    resolveInitialTopicAnchorPage({
+      initialFloor,
+      sortOrder: replySortOrder,
+      totalPages: topic?.totalPages,
+      replies: topic?.replies,
+      commentsPerPage: topic?.commentsPerPage,
+    }),
+  );
+  const [alignedLatestKey, setAlignedLatestKey] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const [hasReplyDraft, setHasReplyDraft] = useState(false);
   const [replyBarExpanded, setReplyBarExpanded] = useState(false);
@@ -189,13 +212,43 @@ export function TopicDetailContent({
   }, []);
 
   if (prevTopicId !== topicId) {
+    const nextOverride: ReplySortOrder | null = initialFloor && initialFloor > 0 ? 'default' : null;
+    const nextSortOrder: ReplySortOrder = nextOverride ?? preferredReplySortOrder;
     setPrevTopicId(topicId);
-    setAnchorPage(computeInitialAnchorPage(initialFloor));
+    setLocalSortOverride(nextOverride);
+    setAlignedLatestKey('');
+    setAnchorPage(
+      resolveInitialTopicAnchorPage({
+        initialFloor,
+        sortOrder: nextSortOrder,
+        totalPages: topic?.id === topicId ? topic.totalPages : undefined,
+        replies: topic?.id === topicId ? topic.replies : undefined,
+        commentsPerPage: topic?.id === topicId ? topic.commentsPerPage : undefined,
+      }),
+    );
     setComposerOpen(false);
     setHasReplyDraft(false);
     setReplyBarExpanded(false);
     setEditTarget(null);
     setCollapsedThreadIds(new Set());
+  }
+
+  // 「最新」倒序模式下：首次拿到真实 totalPages 时在渲染期一次性对齐起始末页，
+  // 既避免无列表预览时从第 1 页逐页串行拉取，也能在预览估算页码偏大时回退对齐真实末页。
+  if (
+    replySortOrder === 'latest' &&
+    !isTopicPreview &&
+    topic?.id === topicId &&
+    typeof topic.totalPages === 'number' &&
+    topic.totalPages > 0
+  ) {
+    const nextAlignKey = `${topicId}:${topic.totalPages}`;
+    if (alignedLatestKey !== nextAlignKey) {
+      setAlignedLatestKey(nextAlignKey);
+      if (anchorPage > topic.totalPages || topic.totalPages > anchorPage + 1) {
+        setAnchorPage(topic.totalPages);
+      }
+    }
   }
   const composerRef = useRef<TopicComposerBarHandle>(null);
   const listRef = useRef<LegendListRef>(null);
@@ -233,20 +286,12 @@ export function TopicDetailContent({
   const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
 
   const {
-    data: topic,
-    isLoading: isLoadingTopic,
-    isPlaceholderData: isTopicPreview,
-    isPaused: isTopicPaused,
-    error: topicError,
-    refetch: refetchTopic,
-  } = useTopicDetail(topicId);
-
-  const {
     data: repliesData,
     isLoading: isLoadingReplies,
     isRefetching: isRefetchingReplies,
     isFetchingNextPage,
     isFetchingPreviousPage,
+    isFetchNextPageError,
     hasNextPage,
     hasPreviousPage,
     error: repliesError,
@@ -256,8 +301,63 @@ export function TopicDetailContent({
   } = useTopicReplies(topicId, anchorPage);
 
   const firstLoadedPage = repliesData?.pages[0]?.page ?? anchorPage;
-  const lastLoadedPage =
-    repliesData?.pages[repliesData.pages.length - 1]?.page ?? firstLoadedPage;
+  const lastLoadedPage = repliesData?.pages[repliesData.pages.length - 1]?.page ?? firstLoadedPage;
+  const isLatestSort = replySortOrder === 'latest';
+  const footerHasMore = isLatestSort
+    ? Boolean(hasPreviousPage || hasNextPage)
+    : Boolean(hasNextPage);
+  const footerLoadingMore = isLatestSort
+    ? isFetchingPreviousPage || isFetchingNextPage
+    : isFetchingNextPage;
+  const showNextPageReplyError =
+    footerHasMore && Boolean(isFetchNextPageError || repliesError) && !isAbortError(repliesError);
+
+  // 在未登录状态看到 404 后点击「去登录」，登录成功返回详情页时自动清除旧错误缓存并重刷主题
+  const prevAccountKeyRef = useRef(accountKey);
+  useEffect(() => {
+    if (prevAccountKeyRef.current !== accountKey) {
+      prevAccountKeyRef.current = accountKey;
+      if (topicId > 0) {
+        invalidatePostPageCache(topicId);
+        void refetchTopic();
+        void refetchReplies();
+      }
+    }
+  }, [accountKey, refetchReplies, refetchTopic, topicId]);
+
+  const cachedTopicPreview = useMemo<TopicSummary | undefined>(() => {
+    if (!topicError) return undefined;
+    const direct =
+      queryClient.getQueryData<TopicSummary>(queryKeys.topicPreview(topicId, accountKey)) ??
+      queryClient.getQueryData<TopicSummary>(queryKeys.topicPreview(topicId, 'guest'));
+    if (direct) return direct;
+
+    const feedEntries = queryClient.getQueriesData<InfiniteData<PaginatedResult<TopicSummary>>>({
+      queryKey: [...queryKeys.all, 'feed'],
+    });
+    for (const [, feedData] of feedEntries) {
+      if (!feedData?.pages) continue;
+      for (const page of feedData.pages) {
+        const hit = page.items?.find((item) => item.id === topicId);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  }, [accountKey, queryClient, topicError, topicId]);
+
+  const topicLoadErrorView = useMemo(
+    () =>
+      topicError
+        ? resolveTopicLoadErrorView({
+            error: topicError,
+            isAuthenticated,
+            viewerRank: webSession?.rank,
+            preview: cachedTopicPreview,
+            isChallenge: isChallengeRequiredError(topicError),
+          })
+        : null,
+    [cachedTopicPreview, isAuthenticated, topicError, webSession?.rank],
+  );
 
   const createReplyMutation = useCreateReply(topicId);
   const editReplyMutation = useEditReply(topicId);
@@ -275,13 +375,14 @@ export function TopicDetailContent({
         const currentRepliesKey = queryKeys.topicReplies(topicId, isAuthenticated, anchorPage);
         queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(
           currentRepliesKey,
-          (prev) =>
-            prev && prev.pages.length > 1
-              ? {
-                  pages: [prev.pages[0]],
-                  pageParams: [prev.pageParams[0]],
-                }
-              : prev,
+          (prev) => {
+            if (!prev || prev.pages.length <= 1) return prev;
+            const keepIdx = isLatestSort ? prev.pages.length - 1 : 0;
+            return {
+              pages: [prev.pages[keepIdx]],
+              pageParams: [prev.pageParams[keepIdx]],
+            };
+          },
         );
       }
       const tasks: Promise<unknown>[] = [refetchTopic(), refetchReplies()];
@@ -392,13 +493,7 @@ export function TopicDetailContent({
       cancelAnimation(headerTitleVisibility);
       cancelAnimation(headerBackdropVisibility);
     };
-  }, [
-    topicId,
-    embedded,
-    headerTitleVisibility,
-    headerBackdropVisibility,
-    headerTitleModeStore,
-  ]);
+  }, [topicId, embedded, headerTitleVisibility, headerBackdropVisibility, headerTitleModeStore]);
 
   const handleTopicTitleLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -587,14 +682,19 @@ export function TopicDetailContent({
         modeStore={headerTitleModeStore}
       />
     ),
-    [colors.textPrimary, headerTitleModeStore, headerTitleText, headerTitleVisibility, topicTitleText],
+    [
+      colors.textPrimary,
+      headerTitleModeStore,
+      headerTitleText,
+      headerTitleVisibility,
+      topicTitleText,
+    ],
   );
 
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicUpvoted = Boolean(actionState?.isUpvoted ?? topic?.isLiked);
   const isTopicChickenLegged = Boolean(actionState?.isChickenLegged ?? topic?.isChickenLegged);
-  const isTopicThanked =
-    isTopicUpvoted || isTopicChickenLegged || Boolean(actionState?.isThanked);
+  const isTopicThanked = isTopicUpvoted || isTopicChickenLegged || Boolean(actionState?.isThanked);
   const isTopicFullyThanked = isTopicUpvoted && isTopicChickenLegged;
   const thankedReplySet = useMemo(
     () => new Set(actionState?.thankedReplyIds ?? []),
@@ -632,22 +732,37 @@ export function TopicDetailContent({
   }, [repliesData, isReplyHidden, isUserBlocked]);
 
   const opUsername = topic?.member?.username;
-  // 只看楼主时统一按平铺显示：引用 / 树状依赖完整列表的下标，筛选后会错位
-  const effectiveDisplayMode: ReplyDisplayMode = opOnly ? 'flat' : replyDisplayMode;
+  // 只看楼主或按最新倒序浏览时统一按平铺显示：引用 / 树状依赖正序完整列表下标
+  const effectiveDisplayMode: ReplyDisplayMode =
+    opOnly || replySortOrder === 'latest' ? 'flat' : replyDisplayMode;
 
   const visibleReplies = useMemo<Reply[]>(() => {
-    if (!opOnly) return replies;
-    const opLower = opUsername?.toLowerCase();
-    return replies.filter(
-      (item) =>
-        Boolean(item.isPoster) ||
-        Boolean(opLower && item.member.username.toLowerCase() === opLower),
-    );
-  }, [opOnly, opUsername, replies]);
+    const base = !opOnly
+      ? replies
+      : (() => {
+          const opLower = opUsername?.toLowerCase();
+          return replies.filter(
+            (item) =>
+              Boolean(item.isPoster) ||
+              Boolean(opLower && item.member.username.toLowerCase() === opLower),
+          );
+        })();
+    if (replySortOrder !== 'latest') {
+      return base;
+    }
+    const pinned = base.filter((r) => r.isPinnedCopy);
+    const regular = base
+      .filter((r) => !r.isPinnedCopy)
+      .slice()
+      .sort((a, b) => (b.floor ?? 0) - (a.floor ?? 0));
+    return [...pinned, ...regular];
+  }, [opOnly, opUsername, replies, replySortOrder]);
 
   const quotedRepliesMap = useMemo(
     () =>
-      effectiveDisplayMode === 'quote' ? buildReplyQuotesMap(replies, topic?.member?.username) : null,
+      effectiveDisplayMode === 'quote'
+        ? buildReplyQuotesMap(replies, topic?.member?.username)
+        : null,
     [effectiveDisplayMode, replies, topic?.member?.username],
   );
 
@@ -758,7 +873,7 @@ export function TopicDetailContent({
     hasPreviousPage: Boolean(hasPreviousPage),
     isFetchingNextPage,
     isFetchingPreviousPage,
-    isLoadingReplies,
+    isLoadingReplies: isLoadingReplies || isRefetchingReplies,
     firstLoadedPage,
     lastLoadedPage,
     totalPages: topic?.totalPages,
@@ -792,7 +907,8 @@ export function TopicDetailContent({
     () => displayRows.filter((row) => !row.reply.isPinnedCopy).map((row) => row.floor),
     [displayRows],
   );
-  const topicReady = Boolean(topic) && !isTopicPreview && topic?.id === topicId && !isTopicModerated;
+  const topicReady =
+    Boolean(topic) && !isTopicPreview && topic?.id === topicId && !isTopicModerated;
   const headerReady = headerMeasuredTopicId === topicId;
   const {
     restoreFloor,
@@ -803,7 +919,7 @@ export function TopicDetailContent({
   } = useReadingPosition({
     accountKey,
     topicId,
-    ready: topicReady,
+    ready: topicReady && !isLatestSort,
     headerReady,
     headerHeightRef,
     hasFirstReplies: replies.length > 0,
@@ -999,6 +1115,21 @@ export function TopicDetailContent({
           freshTotalReplies,
           prevKnownReplies + 1,
         );
+        const latestTopic = topicRes?.data ?? topic;
+        void autoTrackTopicDrawsOnReply(targetTopicId, {
+          content: latestTopic?.content,
+          contentRendered: latestTopic?.contentRendered,
+          topicTitle: latestTopic?.title,
+          authorUsername: latestTopic?.member?.username,
+          myReplyFloor: targetFloor,
+        }).then((trackedRes) => {
+          if (trackedRes.newlyTracked > 0) {
+            toastSuccess('已自动加入开奖提醒', {
+              message: `已记录你的参与楼层 #${targetFloor}，开奖后将自动核验并提醒你`,
+              iosIcon: 'gift.fill',
+            });
+          }
+        });
         pendingReplyJumpRef.current = { topicId: targetTopicId, floor: targetFloor };
         setReplyJumpTick((tick) => tick + 1);
       })();
@@ -1047,7 +1178,88 @@ export function TopicDetailContent({
     router.push({ pathname: '/member/[username]', params: { username } });
   };
 
-  const headerComponent = topic ? (
+  const handleToggleReplySort = useCallback(() => {
+    const next: ReplySortOrder = replySortOrder === 'latest' ? 'default' : 'latest';
+    setLocalSortOverride(null);
+    setPreferredReplySortOrder(next);
+    invalidatePostPageCache(topicId);
+    if (next === 'latest' && topic) {
+      const perPage = topic.commentsPerPage || 10;
+      const lastPage = Math.max(
+        1,
+        topic.totalPages ?? 1,
+        Math.ceil((topic.replies || 0) / perPage),
+      );
+      if (anchorPage === lastPage) {
+        void refetchTopic();
+        void refetchReplies();
+      } else {
+        setAnchorPage(lastPage);
+        void refetchTopic();
+      }
+    } else if (next === 'default') {
+      if (anchorPage === 1) {
+        void refetchReplies();
+      } else {
+        setAnchorPage(1);
+      }
+    }
+  }, [
+    anchorPage,
+    refetchReplies,
+    refetchTopic,
+    replySortOrder,
+    setPreferredReplySortOrder,
+    topic,
+    topicId,
+  ]);
+
+  // 「最新」倒序模式下：
+  // 1) 若服务端在这期间刚产生更新的一页（hasNextPage 为 true），自动追到真正的最后一页；
+  // 2) 若最后一页只有寥寥 1~4 条新回复，自动补拉前一页，避免只显示两三条导致列表过短。
+  useEffect(() => {
+    if (!isLatestSort) return;
+    if (isLoadingReplies || isRefetchingReplies || repliesError) return;
+    if (hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    if (
+      !hasNextPage &&
+      regularDisplayFloors.length > 0 &&
+      regularDisplayFloors.length < 5 &&
+      hasPreviousPage &&
+      !isFetchingPreviousPage
+    ) {
+      void fetchPreviousPage({ cancelRefetch: false });
+    }
+  }, [
+    fetchNextPage,
+    fetchPreviousPage,
+    hasNextPage,
+    hasPreviousPage,
+    isFetchingNextPage,
+    isFetchingPreviousPage,
+    isLatestSort,
+    isLoadingReplies,
+    isRefetchingReplies,
+    regularDisplayFloors.length,
+    repliesError,
+  ]);
+
+  const displayTopic = useMemo(() => {
+    if (!topic) return topic;
+    const maxLoadedFloor = replies.reduce(
+      (max, r) => (!r.isPinnedCopy && (r.floor ?? 0) > max ? (r.floor ?? 0) : max),
+      0,
+    );
+    if (maxLoadedFloor > topic.replies) {
+      return { ...topic, replies: maxLoadedFloor };
+    }
+    return topic;
+  }, [replies, topic]);
+
+  const headerComponent = displayTopic ? (
     <View
       onLayout={(e) => {
         const h = e.nativeEvent.layout.height;
@@ -1060,7 +1272,7 @@ export function TopicDetailContent({
       }}
     >
       <TopicHeader
-        topic={topic}
+        topic={displayTopic}
         colors={colors}
         typography={typography}
         isSelfTopic={isSelfTopic}
@@ -1069,12 +1281,17 @@ export function TopicDetailContent({
         isTopicPaused={isTopicPaused}
         useFrostedIosHeader={useFrostedIosHeader}
         replyDisplayMode={replyDisplayMode}
+        replySortOrder={replySortOrder}
         onTitleLayout={embedded ? undefined : handleTopicTitleLayout}
         onOpenMember={handleOpenMember}
         onOpenEditTopic={handleOpenEditTopic}
         onSelectReplyMode={handleSelectReplyMode}
+        onToggleReplySort={displayTopic.replies > 1 ? handleToggleReplySort : undefined}
       />
-      {Boolean(hasPreviousPage) && firstLoadedPage > 1 && displayRows.length > 0 ? (
+      {!isLatestSort &&
+      Boolean(hasPreviousPage) &&
+      firstLoadedPage > 1 &&
+      displayRows.length > 0 ? (
         <View
           style={[
             styles.prevPageBar,
@@ -1089,10 +1306,7 @@ export function TopicDetailContent({
             }}
             accessibilityRole="button"
             accessibilityLabel={`加载第 ${firstLoadedPage - 1} 页前序回复`}
-            style={({ pressed }) => [
-              styles.prevPageMainBtn,
-              pressed && { opacity: 0.72 },
-            ]}
+            style={({ pressed }) => [styles.prevPageMainBtn, pressed && { opacity: 0.72 }]}
           >
             {isFetchingPreviousPage ? (
               <ActivityIndicator size="small" color={colors.brand} />
@@ -1119,7 +1333,9 @@ export function TopicDetailContent({
                 pressed && { opacity: 0.72 },
               ]}
             >
-              <Text style={[typography.metadata, { color: colors.textSecondary, fontWeight: '600' }]}>
+              <Text
+                style={[typography.metadata, { color: colors.textSecondary, fontWeight: '600' }]}
+              >
                 回到 1 楼
               </Text>
             </Pressable>
@@ -1147,20 +1363,30 @@ export function TopicDetailContent({
         />
       ) : isLoadingTopic && !topic ? (
         <EmptyState loading title="正在加载主题..." />
-      ) : topicError && !topic ? (
+      ) : topicError && !topic && topicLoadErrorView ? (
         <EmptyState
-          icon="cloud-offline-outline"
-          title="加载主题失败"
-          description={topicError instanceof Error ? topicError.message : '请稍后重试'}
-          actionLabel={isChallengeRequiredError(topicError) ? '打开网页完成验证' : '重试'}
-          onAction={
-            isChallengeRequiredError(topicError)
-              ? () => openChallengeVerificationPage(`/post-${topicId}-1`)
-              : () => void refetchTopic()
-          }
-          secondaryActionLabel={isChallengeRequiredError(topicError) ? '重试' : undefined}
+          icon={topicLoadErrorView.icon}
+          title={topicLoadErrorView.title}
+          description={topicLoadErrorView.description}
+          actionLabel={topicLoadErrorView.actionLabel}
+          onAction={() => {
+            if (topicLoadErrorView.primaryAction === 'verify') {
+              openChallengeVerificationPage(`/post-${topicId}-1`);
+            } else if (topicLoadErrorView.primaryAction === 'signin') {
+              router.push('/web-signin');
+            } else {
+              invalidatePostPageCache(topicId);
+              void refetchTopic();
+            }
+          }}
+          secondaryActionLabel={topicLoadErrorView.secondaryActionLabel}
           onSecondaryAction={
-            isChallengeRequiredError(topicError) ? () => void refetchTopic() : undefined
+            topicLoadErrorView.secondaryAction
+              ? () => {
+                  invalidatePostPageCache(topicId);
+                  void refetchTopic();
+                }
+              : undefined
           }
         />
       ) : (
@@ -1172,7 +1398,7 @@ export function TopicDetailContent({
           extraData={listExtra}
           keyExtractor={(item) => item.rowKey}
           maintainVisibleContentPosition={
-            effectiveDisplayMode === 'thread' || Boolean(hasPreviousPage)
+            effectiveDisplayMode === 'thread' || (!isLatestSort && Boolean(hasPreviousPage))
           }
           onViewableItemsChanged={reading.onViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
@@ -1214,8 +1440,7 @@ export function TopicDetailContent({
                 }
                 isUpvoted={Boolean(item.reply.isLiked) || upvotedReplySet.has(item.reply.id)}
                 isChickenLegged={
-                  Boolean(item.reply.isChickenLegged) ||
-                  chickenLeggedReplySet.has(item.reply.id)
+                  Boolean(item.reply.isChickenLegged) || chickenLeggedReplySet.has(item.reply.id)
                 }
                 thanksCount={Math.max(
                   item.reply.thanks ?? 0,
@@ -1242,6 +1467,19 @@ export function TopicDetailContent({
           )}
           onEndReached={() => {
             if (opOnlyCapped) return; // 只看楼主：自动加载额度用完，等用户点「继续加载楼主回复」
+            if (isLatestSort) {
+              if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies && !repliesError) {
+                void fetchNextPage({ cancelRefetch: false });
+              } else if (
+                hasPreviousPage &&
+                !isFetchingPreviousPage &&
+                !isRefetchingReplies &&
+                !repliesError
+              ) {
+                void fetchPreviousPage({ cancelRefetch: false });
+              }
+              return;
+            }
             if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies && !repliesError) {
               void fetchNextPage({ cancelRefetch: false });
             }
@@ -1294,12 +1532,12 @@ export function TopicDetailContent({
           }
           ListFooterComponent={
             <ListFooter
-              isLoadingMore={isFetchingNextPage}
-              hasMore={Boolean(hasNextPage)}
+              isLoadingMore={footerLoadingMore}
+              hasMore={footerHasMore}
               hasItems={displayRows.length > 0}
               endLabel={opOnly ? '已加载楼主的全部回复' : '已加载全部回复'}
               actionLabel={
-                repliesError && displayRows.length > 0
+                showNextPageReplyError && displayRows.length > 0
                   ? isChallengeRequiredError(repliesError)
                     ? '需要安全验证，点击完成验证'
                     : '加载更多回复失败，轻点重试'
@@ -1308,11 +1546,16 @@ export function TopicDetailContent({
                     : undefined
               }
               onAction={
-                repliesError && displayRows.length > 0
+                showNextPageReplyError && displayRows.length > 0
                   ? isChallengeRequiredError(repliesError)
                     ? () =>
-                        openChallengeVerificationPage(`/post-${topicId}-${lastLoadedPage + 1}`)
-                    : () => void fetchNextPage({ cancelRefetch: false })
+                        openChallengeVerificationPage(
+                          `/post-${topicId}-${isLatestSort ? Math.max(1, firstLoadedPage - 1) : lastLoadedPage + 1}`,
+                        )
+                    : () =>
+                        void (isLatestSort && !hasNextPage
+                          ? fetchPreviousPage({ cancelRefetch: false })
+                          : fetchNextPage({ cancelRefetch: false }))
                   : opOnlyCapped
                     ? loadMoreOpOnly
                     : undefined
@@ -1467,6 +1710,16 @@ export function TopicDetailContent({
         onToggleOpOnly={toggleOpOnly}
         onFind={handleOpenFind}
         onShowOutline={handleShowOutline}
+        onOpenLuckyGenerator={() =>
+          router.push({
+            pathname: '/lucky-assistant',
+            params: {
+              tab: 'create',
+              postId: String(topicId),
+              ...(topic?.title ? { title: topic.title } : {}),
+            },
+          })
+        }
       />
       {mainBody}
       {useFrostedIosHeader ? (

@@ -56,11 +56,7 @@ export async function clearNativeCookies(): Promise<void> {
 }
 
 export type ApiErrorCode =
-  | 'UNAUTHORIZED'
-  | 'RATE_LIMITED'
-  | 'API_ERROR'
-  | 'NETWORK_ERROR'
-  | 'CHALLENGE_REQUIRED';
+  'UNAUTHORIZED' | 'RATE_LIMITED' | 'API_ERROR' | 'NETWORK_ERROR' | 'CHALLENGE_REQUIRED';
 
 export class NodeSeekApiError extends Error {
   status: number;
@@ -286,7 +282,10 @@ export function containsUsableNodeSeekHtml(html: string): boolean {
   );
 }
 
-export function isCloudflareChallengeHtml(html: string, cfMitigatedHeader?: string | null): boolean {
+export function isCloudflareChallengeHtml(
+  html: string,
+  cfMitigatedHeader?: string | null,
+): boolean {
   if (containsUsableNodeSeekHtml(html)) {
     return false;
   }
@@ -897,7 +896,11 @@ export async function requestNodeSeekMultipart<T>(
     throw new NodeSeekApiError('触发频率限制，请稍后再试', 429, 'RATE_LIMITED');
   }
   if (isCloudflareChallengeHtml(res.data, res.cfMitigated)) {
-    throw new NodeSeekApiError('请求触发了 Cloudflare 安全验证', res.status || 403, 'CHALLENGE_REQUIRED');
+    throw new NodeSeekApiError(
+      '请求触发了 Cloudflare 安全验证',
+      res.status || 403,
+      'CHALLENGE_REQUIRED',
+    );
   }
   if (res.status === 401) {
     notifyWebSessionExpired();
@@ -948,7 +951,9 @@ export async function requestNodeSeekJson<T>(
       }
       if (viaWebView.status < 200 || viaWebView.status >= 300) {
         const msg =
-          parsed && typeof parsed === 'object' ? (parsed as { message?: string }).message : undefined;
+          parsed && typeof parsed === 'object'
+            ? (parsed as { message?: string }).message
+            : undefined;
         throw new NodeSeekApiError(
           msg || `接口请求失败 (${viaWebView.status})`,
           viaWebView.status,
@@ -1099,7 +1104,11 @@ async function requestNodeSeekJsonOnce<T>(
         }
         throw new NodeSeekApiError(`接口请求失败 (${status})`, status, 'API_ERROR');
       }
-      throw new NodeSeekApiError('接口返回格式异常，可能需要重新完成网页登录验证', status, 'API_ERROR');
+      throw new NodeSeekApiError(
+        '接口返回格式异常，可能需要重新完成网页登录验证',
+        status,
+        'API_ERROR',
+      );
     }
   }
 
@@ -1107,8 +1116,8 @@ async function requestNodeSeekJsonOnce<T>(
     const errMsg =
       parsed && typeof parsed === 'object'
         ? ((parsed as { message?: string; msg?: string; error?: string }).message ??
-            (parsed as { msg?: string }).msg ??
-            (parsed as { error?: string }).error)
+          (parsed as { msg?: string }).msg ??
+          (parsed as { error?: string }).error)
         : undefined;
     throw new NodeSeekApiError(errMsg || `接口请求失败 (${status})`, status, 'API_ERROR');
   }
@@ -1116,10 +1125,7 @@ async function requestNodeSeekJsonOnce<T>(
   return parsed as T;
 }
 
-export async function requestNodeSeekRss(
-  timeoutMs = 8_000,
-  signal?: AbortSignal,
-): Promise<string> {
+export async function requestNodeSeekRss(timeoutMs = 8_000, signal?: AbortSignal): Promise<string> {
   let res: Response;
   try {
     res = await fetchWithTimeout(

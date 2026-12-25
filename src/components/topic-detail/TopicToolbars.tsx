@@ -38,6 +38,7 @@ export interface TopicToolbarsProps {
   onToggleOpOnly?: () => void;
   onFind?: () => void;
   onShowOutline?: () => void;
+  onOpenLuckyGenerator?: () => void;
 }
 
 export function TopicToolbars({
@@ -70,10 +71,13 @@ export function TopicToolbars({
   onToggleOpOnly,
   onFind,
   onShowOutline,
+  onOpenLuckyGenerator,
 }: TopicToolbarsProps) {
   const useNativeIosMenu =
     Platform.OS === 'ios' &&
-    Boolean(onShareTopic && onCopyTopicLink && onOpenTopicInBrowser && onHideTopic && onReportTopic);
+    Boolean(
+      onShareTopic && onCopyTopicLink && onOpenTopicInBrowser && onHideTopic && onReportTopic,
+    );
 
   return (
     <>
@@ -123,15 +127,17 @@ export function TopicToolbars({
               <Stack.Toolbar.MenuAction icon="safari" onPress={onOpenTopicInBrowser}>
                 在浏览器中打开
               </Stack.Toolbar.MenuAction>
+              {onOpenLuckyGenerator ? (
+                <Stack.Toolbar.MenuAction icon="gift" onPress={onOpenLuckyGenerator}>
+                  生成抽奖链接…
+                </Stack.Toolbar.MenuAction>
+              ) : null}
               <Stack.Toolbar.MenuAction icon="eye.slash" onPress={onHideTopic}>
                 隐藏此主题
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.Menu icon="exclamationmark.bubble" title="举报此主题">
                 {REPORT_REASONS.map((reason) => (
-                  <Stack.Toolbar.MenuAction
-                    key={reason}
-                    onPress={() => onReportTopic?.(reason)}
-                  >
+                  <Stack.Toolbar.MenuAction key={reason} onPress={() => onReportTopic?.(reason)}>
                     {reason}
                   </Stack.Toolbar.MenuAction>
                 ))}

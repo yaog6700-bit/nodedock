@@ -137,6 +137,13 @@ export function TabStackLayout() {
           headerBackButtonDisplayMode: 'minimal',
         }}
       />
+      <Stack.Screen
+        name="lucky-assistant"
+        options={{
+          title: '抽奖助手',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
     </Stack>
   );
 }

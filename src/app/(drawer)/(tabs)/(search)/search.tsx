@@ -1,5 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { LegendList } from '@legendapp/list/react-native';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -28,7 +28,6 @@ import {
   type HotListKind,
   type HotListTopicItem,
   type NodeSummary,
-  type SearchSortMode,
   type TopicSummary,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
@@ -51,22 +50,19 @@ import { useModeration } from '@/store/ModerationProvider';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
-import {
-  isChallengeRequiredError,
-  openChallengeVerificationPage,
-} from '@/utils/challengeRecovery';
+import { isChallengeRequiredError, openChallengeVerificationPage } from '@/utils/challengeRecovery';
 import { formatCount } from '@/utils/format';
+import { subscribeTabRetap } from '@/utils/homeTabRetapBus';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { getSearchTopicLinkTarget, type SearchTopicLinkTarget } from '@/utils/searchTopicLink';
 import { getSplitLeftPaneWidth, LIST_SPLIT_PANE_WIDTH } from '@/utils/splitLayout';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 
-type SearchScope = 'sumup' | 'created' | 'nodes' | 'users';
+type SearchScope = 'topics' | 'nodes' | 'users';
 
 const SEARCH_SCOPES: FilterPillOption[] = [
-  { key: 'sumup', label: '相关主题' },
-  { key: 'created', label: '最新主题' },
+  { key: 'topics', label: '主题' },
   { key: 'nodes', label: '节点' },
   { key: 'users', label: '用户' },
 ];
@@ -94,9 +90,19 @@ export default function SearchScreen() {
   const { isUserBlocked, isTopicHidden, isTitleBlocked } = useModeration();
   const splitPane = useSplitTopicPane(useSplitOwnerKey('search'));
   const searchBarRef = useRef<SearchBarCommands | null>(null);
+  const discoveryScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const searchListRef = useRef<LegendListRef | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') return;
+    return subscribeTabRetap('search', () => {
+      discoveryScrollRef.current?.scrollTo({ y: 0, animated: true });
+      searchListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, []);
   const [inputText, setInputText] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
-  const [scope, setScope] = useState<SearchScope>('sumup');
+  const [scope, setScope] = useState<SearchScope>('topics');
   const [history, setHistory] = useState<string[]>([]);
   const [visibleNodeCount, setVisibleNodeCount] = useState(NODES_PAGE_SIZE);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -199,7 +205,6 @@ export default function SearchScreen() {
     return () => clearTimeout(timer);
   }, [inputText]);
 
-  const sortMode: SearchSortMode = scope === 'created' ? 'created' : 'sumup';
   const activeQuery = inputText.trim() ? submittedQuery.trim() : '';
   const directTopicId = useMemo(() => extractTopicId(activeQuery), [activeQuery]);
   const searchSurfaceKey = activeQuery.length === 0 ? 'discovery' : scope;
@@ -231,7 +236,7 @@ export default function SearchScreen() {
     error: topicsError,
     refetch: refetchTopics,
     fetchNextPage: fetchMoreTopics,
-  } = useSearchTopics(scope === 'nodes' || scope === 'users' ? '' : activeQuery, sortMode);
+  } = useSearchTopics(scope === 'topics' ? activeQuery : '');
 
   const {
     data: allNodesData,
@@ -381,6 +386,7 @@ export default function SearchScreen() {
     <View style={styles.discoveryScroll}>
       {activeQuery.length === 0 ? (
         <ScrollView
+          ref={discoveryScrollRef}
           style={styles.discoveryScroll}
           contentContainerStyle={[styles.discoveryContent, { paddingBottom: bottomPadding }]}
           contentInsetAdjustmentBehavior="automatic"
@@ -674,6 +680,7 @@ export default function SearchScreen() {
         />
       ) : scope === 'nodes' ? (
         <LegendList
+          ref={searchListRef}
           data={visibleNodes}
           keyExtractor={(item) => item.name}
           estimatedItemSize={64}
@@ -728,6 +735,7 @@ export default function SearchScreen() {
         />
       ) : (
         <LegendList
+          ref={searchListRef}
           data={topics}
           extraData={selectedTopicId}
           keyExtractor={(item) => String(item.id)}

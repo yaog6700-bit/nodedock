@@ -21,6 +21,27 @@ describe('Role badges & direct video playback helpers', () => {
     expect(badges).toEqual(['管理', 'DEV', '赞助']);
   });
 
+  it('deduplicates internal English role slugs (active, arrange, unknown_slug) against rendered Chinese HTML badges', () => {
+    const html = `
+      <div class="author-info">
+        <a class="author-name" href="/space/2">dajie000</a>
+        <span class="nsk-badge role-tag">管理</span>
+        <span class="nsk-badge role-tag">活跃</span>
+        <span class="nsk-badge role-tag">公关策划</span>
+      </div>
+      <article class="post-content"><p>hello</p></article>
+    `;
+
+    const badges = extractAuthorBadgesFromHtml(
+      html,
+      ['admin', 'active', 'arrange', 'future_unmapped_slug'],
+      true,
+    );
+    expect(badges).toEqual(['管理', '活跃', '公关策划']);
+    expect(resolveAuthorBadgeVisual('active')).toEqual({ label: '活跃', tone: 'dev' });
+    expect(resolveAuthorBadgeVisual('arrange')).toEqual({ label: '公关策划', tone: 'mod' });
+  });
+
   it('maps role badge tones for staff, developer, vendor, moderation warning, and muted states', () => {
     expect(resolveAuthorBadgeVisual('管理')).toEqual({ label: '管理', tone: 'admin' });
     expect(resolveAuthorBadgeVisual('dev')).toEqual({ label: 'DEV', tone: 'dev' });

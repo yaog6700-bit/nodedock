@@ -6,6 +6,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 
 import { NativeSegmentedControl } from '@/components/NativeSegmentedControl';
 import { SafeScreen } from '@/components/SafeScreen';
+import { NativeLegalScreen } from '@/components/settings/NativeLegalScreen';
 import { PRIVACY_SECTIONS, TERMS_SECTIONS } from '@/constants/legalContent';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -14,6 +15,14 @@ import { openSupportForm, SUPPORT_FORM_URL } from '@/utils/moderationActions';
 type LegalTab = 'privacy' | 'terms';
 
 export default function LegalScreen() {
+  if (Platform.OS === 'ios') {
+    return <NativeLegalScreen />;
+  }
+
+  return <FallbackLegalScreen />;
+}
+
+function FallbackLegalScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { colors } = useAppTheme();
   const [activeTab, setActiveTab] = useState<LegalTab>(tab === 'terms' ? 'terms' : 'privacy');

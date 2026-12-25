@@ -142,7 +142,11 @@ function LegacyFeedbackScreen() {
             placeholderTextColor={colors.textTertiary}
             style={[
               styles.input,
-              { backgroundColor: colors.surface2, color: colors.textPrimary, borderColor: colors.divider },
+              {
+                backgroundColor: colors.surface2,
+                color: colors.textPrimary,
+                borderColor: colors.divider,
+              },
             ]}
           />
 
@@ -154,7 +158,11 @@ function LegacyFeedbackScreen() {
             multiline
             style={[
               styles.textarea,
-              { backgroundColor: colors.surface2, color: colors.textPrimary, borderColor: colors.divider },
+              {
+                backgroundColor: colors.surface2,
+                color: colors.textPrimary,
+                borderColor: colors.divider,
+              },
             ]}
           />
         </View>
@@ -165,7 +173,9 @@ function LegacyFeedbackScreen() {
             <Switch value={includeDeviceInfo} onValueChange={setIncludeDeviceInfo} />
           </View>
           <View style={styles.switchRow}>
-            <Text style={[typography.body, { color: colors.textPrimary }]}>附带近期运行日志摘要</Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              附带近期运行日志摘要
+            </Text>
             <Switch value={includeLogs} onValueChange={setIncludeLogs} />
           </View>
         </View>

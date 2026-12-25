@@ -55,10 +55,7 @@ export function ReadingPreview({
       </View>
       <View
         pointerEvents="none"
-        style={[
-          styles.frame,
-          { backgroundColor: colors.card, borderColor: colors.divider },
-        ]}
+        style={[styles.frame, { backgroundColor: colors.card, borderColor: colors.divider }]}
       >
         <View
           accessibilityElementsHidden
@@ -93,8 +90,7 @@ export function ReadingPreview({
               style={[
                 styles.picture,
                 {
-                  width:
-                    contentImageMode === 'full' ? '100%' : MAX_IMAGE_HEIGHT * LONG_IMAGE_RATIO,
+                  width: contentImageMode === 'full' ? '100%' : MAX_IMAGE_HEIGHT * LONG_IMAGE_RATIO,
                   height: contentImageMode === 'full' ? 140 : 120,
                   backgroundColor: colors.surface2,
                 },

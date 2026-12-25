@@ -22,6 +22,7 @@ import {
 
 import { DEFAULT_API_HOST, stripHtml } from '@/api';
 import { openBase64Decode } from '@/components/Base64DecodeModal';
+import { Base64DecodeBar } from '@/components/rich-content/Base64DecodeBar';
 import { BlockImage } from '@/components/rich-content/ContentImages';
 import {
   parseNodeSeekContainerBlocks,
@@ -31,6 +32,7 @@ import {
 import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
 import { NativeMediaContextMenu } from '@/components/rich-content/NativeMediaContextMenu';
+import { LuckyDrawCard } from '@/components/rich-content/LuckyDrawCard';
 import { StardustCard } from '@/components/rich-content/StardustCard';
 import { VoteCard } from '@/components/rich-content/VoteCard';
 import {
@@ -44,18 +46,20 @@ import {
 } from '@/components/rich-content/stickerInline';
 import {
   imageSizeCache,
-  MAX_IMAGE_HEIGHT,
   type ImageSize,
   type RichContentProps,
 } from '@/components/rich-content/types';
+import { getCachedMarkdownStyle } from './markdownStyle';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { detectBase64Candidates, type DetectedBase64Item } from '@/utils/base64';
 import {
   buildNodeSeekImageHeaders,
   buildNodeSeekImageSource,
   isNodeSeekStickerUrl,
   useNodeSeekCookieVersion,
 } from '@/utils/nodeseekImage';
+import { extractLuckyDraws, stripLuckyDrawMarkers } from '@/utils/luckyDrawMarker';
 import { extractStardustReceipts, stripStardustMarkers } from '@/utils/stardustMarker';
 import { openNativeOrFallbackVideo } from '@/utils/videoPlayer';
 import { extractVoteIds, stripVoteMarkers } from '@/utils/voteMarker';
@@ -168,24 +172,44 @@ export function RichContent(props: RichContentProps) {
     () => extractStardustReceipts(props.contentRendered, props.content),
     [props.content, props.contentRendered],
   );
+  const luckyDraws = useMemo(
+    () => extractLuckyDraws([props.contentRendered, props.content], props.topicId),
+    [props.content, props.contentRendered, props.topicId],
+  );
 
-  const hasCards = voteIds.length > 0 || stardustReceipts.length > 0;
+  const hasCards = voteIds.length > 0 || stardustReceipts.length > 0 || luckyDraws.length > 0;
 
   const strippedContent = useMemo(() => {
     if (!hasCards) return props.content;
     let next = props.content;
     if (voteIds.length > 0) next = stripVoteMarkers(next);
     if (stardustReceipts.length > 0) next = stripStardustMarkers(next);
+    if (luckyDraws.length > 0) next = stripLuckyDrawMarkers(next, props.topicId);
     return next;
-  }, [hasCards, props.content, stardustReceipts.length, voteIds.length]);
+  }, [
+    hasCards,
+    luckyDraws.length,
+    props.content,
+    props.topicId,
+    stardustReceipts.length,
+    voteIds.length,
+  ]);
 
   const strippedContentRendered = useMemo(() => {
     if (!hasCards) return props.contentRendered;
     let next = props.contentRendered;
     if (voteIds.length > 0) next = stripVoteMarkers(next);
     if (stardustReceipts.length > 0) next = stripStardustMarkers(next);
+    if (luckyDraws.length > 0) next = stripLuckyDrawMarkers(next, props.topicId);
     return next;
-  }, [hasCards, props.contentRendered, stardustReceipts.length, voteIds.length]);
+  }, [
+    hasCards,
+    luckyDraws.length,
+    props.contentRendered,
+    props.topicId,
+    stardustReceipts.length,
+    voteIds.length,
+  ]);
 
   const hasRemainingBody = useMemo(() => {
     if (!hasCards) return true;
@@ -222,6 +246,14 @@ export function RichContent(props: RichContentProps) {
           floor={props.floor}
           commentsPerPage={props.commentsPerPage}
           compactTop={!hasRemainingBody && index === 0}
+        />
+      ))}
+      {luckyDraws.map((draw, index) => (
+        <LuckyDrawCard
+          key={draw.key}
+          draw={draw}
+          topicId={props.topicId}
+          compactTop={!hasRemainingBody && stardustReceipts.length === 0 && index === 0}
         />
       ))}
       {voteIds.map((id) => (
@@ -274,137 +306,7 @@ const MD4C_FLAGS = {
   admonitions: true,
 } as const;
 
-type ThemeValue = ReturnType<typeof useAppTheme>;
-const markdownStyleCache = new WeakMap<object, WeakMap<object, MarkdownStyle>>();
-
-function getCachedMarkdownStyle(
-  colors: ThemeValue['colors'],
-  typography: ThemeValue['typography'],
-): MarkdownStyle {
-  let byTypography = markdownStyleCache.get(colors);
-  if (byTypography) {
-    const cached = byTypography.get(typography);
-    if (cached) return cached;
-  } else {
-    byTypography = new WeakMap<object, MarkdownStyle>();
-    markdownStyleCache.set(colors, byTypography);
-  }
-
-  const bodySize = typography.body.fontSize ?? 16;
-  const bodyLineHeight = typography.body.lineHeight ?? 25;
-  const codeSize = typography.code.fontSize ?? 14;
-  const codeLineHeight = typography.code.lineHeight ?? 21;
-
-  const built: MarkdownStyle = {
-    paragraph: {
-      fontSize: bodySize,
-      lineHeight: bodyLineHeight,
-      color: colors.textPrimary,
-      marginBottom: spacing.sm,
-    },
-    h1: {
-      fontSize: Math.round(bodySize * 1.35),
-      lineHeight: Math.round(bodySize * 1.35 * 1.38),
-      fontWeight: '700',
-      color: colors.textPrimary,
-      marginTop: spacing.sm,
-      marginBottom: spacing.xs,
-    },
-    h2: {
-      fontSize: Math.round(bodySize * 1.22),
-      lineHeight: Math.round(bodySize * 1.22 * 1.38),
-      fontWeight: '700',
-      color: colors.textPrimary,
-      marginTop: spacing.sm,
-      marginBottom: spacing.xs,
-    },
-    h3: {
-      fontSize: Math.round(bodySize * 1.12),
-      lineHeight: Math.round(bodySize * 1.12 * 1.38),
-      fontWeight: '700',
-      color: colors.textPrimary,
-      marginTop: spacing.xs,
-      marginBottom: spacing.xs,
-    },
-    h4: {
-      fontSize: Math.round(bodySize * 1.04),
-      lineHeight: Math.round(bodySize * 1.04 * 1.38),
-      fontWeight: '700',
-      color: colors.textPrimary,
-      marginTop: spacing.xs,
-      marginBottom: spacing.xs,
-    },
-    blockquote: {
-      fontSize: bodySize,
-      lineHeight: bodyLineHeight,
-      color: colors.textSecondary,
-      borderColor: colors.brand,
-      borderWidth: 3,
-      backgroundColor: colors.surface2,
-      borderRadius: radius.soft,
-      padding: spacing.sm,
-      gapWidth: spacing.sm,
-      marginTop: spacing.xs,
-      marginBottom: spacing.sm,
-    },
-    list: {
-      fontSize: bodySize,
-      lineHeight: bodyLineHeight,
-      color: colors.textPrimary,
-      bulletColor: colors.textSecondary,
-      markerColor: colors.textSecondary,
-      marginBottom: spacing.sm,
-      itemSpacing: 4,
-    },
-    code: {
-      fontSize: codeSize,
-      color: colors.textPrimary,
-      backgroundColor: colors.surface2,
-    },
-    codeBlock: {
-      fontSize: codeSize,
-      lineHeight: codeLineHeight,
-      color: colors.textPrimary,
-      backgroundColor: colors.surface2,
-      borderColor: colors.divider,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: radius.md,
-      padding: spacing.md,
-      marginTop: spacing.xs,
-      marginBottom: spacing.sm,
-    },
-    link: {
-      color: colors.link,
-      underline: true,
-    },
-    thematicBreak: {
-      color: colors.divider,
-      height: StyleSheet.hairlineWidth,
-      marginTop: spacing.sm,
-      marginBottom: spacing.sm,
-    },
-    inlineImage: {
-      size: 26,
-    },
-    image: {
-      maxHeight: MAX_IMAGE_HEIGHT,
-      resizeMode: 'contain',
-      borderRadius: radius.md,
-    },
-    table: {
-      fontSize: Math.max(13, bodySize - 1),
-      color: colors.textPrimary,
-      borderColor: colors.divider,
-      headerBackgroundColor: colors.surface2,
-      headerTextColor: colors.textPrimary,
-      marginTop: spacing.xs,
-      marginBottom: spacing.sm,
-    },
-  };
-
-  byTypography.set(typography, built);
-  return built;
-}
+export { getCachedMarkdownStyle };
 
 const HTML_VIDEO_BLOCK_REGEX = /<video\b([^>]*)>([\s\S]*?)<\/video>/gi;
 const HTML_VIDEO_SOURCE_SRC_REGEX = /<source\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
@@ -419,7 +321,10 @@ function resolveVideoCandidate(raw: string): string {
   return trimmed;
 }
 
-function extractDirectVideoUris(content?: string | null, contentRendered?: string | null): string[] {
+function extractDirectVideoUris(
+  content?: string | null,
+  contentRendered?: string | null,
+): string[] {
   const combined = `${content ?? ''}\n${contentRendered ?? ''}`;
   if (!combined.trim()) return [];
   const out: string[] = [];
@@ -450,8 +355,7 @@ function extractDirectVideoUris(content?: string | null, contentRendered?: strin
     while ((sm = HTML_VIDEO_SOURCE_SRC_REGEX.exec(inner)) !== null) {
       if (sm[1]) sources.push(sm[1]);
     }
-    const preferred =
-      sources.find((u) => /\.(?:mp4|mov|m4v)(?:[?#]|$)/i.test(u)) ?? sources[0];
+    const preferred = sources.find((u) => /\.(?:mp4|mov|m4v)(?:[?#]|$)/i.test(u)) ?? sources[0];
     if (preferred) {
       pushUri(preferred);
     }
@@ -509,7 +413,10 @@ function InlineVideoAttachmentCard({ uri }: { uri: string }) {
           <Ionicons name="play" size={16} color="#FFFFFF" />
         </View>
         <View style={styles.videoMeta}>
-          <Text style={[typography.body, styles.videoTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+          <Text
+            style={[typography.body, styles.videoTitle, { color: colors.textPrimary }]}
+            numberOfLines={1}
+          >
             {fileName}
           </Text>
           <Text style={[typography.metadata, { color: colors.textSecondary }]} numberOfLines={1}>
@@ -602,6 +509,7 @@ interface CachedPreparedRichPayload {
   preparedBlocks: PreparedRichBlock[];
   allImageUris: string[];
   videoUris: string[];
+  detectedBase64: readonly DetectedBase64Item[];
   hasAnyBlockImages: boolean;
 }
 
@@ -626,6 +534,7 @@ function getCachedPreparedRichPayload(
     : [];
   const allImageUris = collectBlockImageUris(preparedBlocks);
   const videoUris = extractDirectVideoUris(content, contentRendered);
+  const detectedBase64 = reconciled ? detectBase64Candidates(reconciled) : [];
   const hasAnyBlockImages = preparedBlocks.some((b) =>
     b.type === 'tabs' ? b.items.some((it) => it.hasImages) : b.hasImages,
   );
@@ -633,6 +542,7 @@ function getCachedPreparedRichPayload(
     preparedBlocks,
     allImageUris,
     videoUris,
+    detectedBase64,
     hasAnyBlockImages,
   };
   if (key.length <= 48_000) {
@@ -1011,7 +921,7 @@ function MarkdownRichContent({ content, contentRendered, style }: RichContentPro
     });
   }, []);
 
-  const { preparedBlocks, allImageUris, videoUris, hasAnyBlockImages } = useMemo(
+  const { preparedBlocks, allImageUris, videoUris, detectedBase64, hasAnyBlockImages } = useMemo(
     () => getCachedPreparedRichPayload(content, contentRendered),
     [content, contentRendered],
   );
@@ -1157,7 +1067,10 @@ function MarkdownRichContent({ content, contentRendered, style }: RichContentPro
           );
         }
         return (
-          <View key={block.id} style={preparedBlocks.length > 1 ? styles.markdownBlockWrap : undefined}>
+          <View
+            key={block.id}
+            style={preparedBlocks.length > 1 ? styles.markdownBlockWrap : undefined}
+          >
             <MarkdownSegment
               markdown={block.markdown}
               hasImages={block.hasImages}
@@ -1173,6 +1086,8 @@ function MarkdownRichContent({ content, contentRendered, style }: RichContentPro
       {videoUris.map((vUri) => (
         <InlineVideoAttachmentCard key={vUri} uri={vUri} />
       ))}
+
+      <Base64DecodeBar items={detectedBase64} />
 
       {hasGalleryImages ? (
         <ImageGalleryModal

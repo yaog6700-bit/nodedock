@@ -297,7 +297,8 @@ export function useAutoCheckin(): void {
 
   const getLatestBalance = useCallback(
     () =>
-      queryClient.getQueryData<BalanceInfo | null>(queryKeys.balance()) ?? latestRef.current.balance,
+      queryClient.getQueryData<BalanceInfo | null>(queryKeys.balance()) ??
+      latestRef.current.balance,
     [queryClient],
   );
 
@@ -320,10 +321,13 @@ export function useAutoCheckin(): void {
             now: finishedAt,
           });
 
-          queryClient.setQueryData<DailyCheckinStatus | null>(queryKeys.checkinStatus(), (prev) => ({
-            checkedIn: result.checkedIn,
-            streakDays: result.streakDays ?? prev?.streakDays,
-          }));
+          queryClient.setQueryData<DailyCheckinStatus | null>(
+            queryKeys.checkinStatus(),
+            (prev) => ({
+              checkedIn: result.checkedIn,
+              streakDays: result.streakDays ?? prev?.streakDays,
+            }),
+          );
 
           if (result.balance) {
             queryClient.setQueryData(queryKeys.balance(), result.balance);
@@ -724,7 +728,7 @@ export function useAutoCheckin(): void {
 
     const networkSub = Network.addNetworkStateListener((netState) => {
       if (isNetworkOnline(netState) && AppState.currentState === 'active') {
-        void tryAutoCheckin({ ignoreCooldown: true });
+        void tryAutoCheckin();
       }
     });
 

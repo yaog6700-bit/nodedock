@@ -24,9 +24,7 @@ export function useHasVisitedScreen(resetKey?: string): {
 } {
   const isFocused = useIsFocused();
   const targetKey = resetKey ?? DEFAULT_VISITED_KEY;
-  const [visitedKey, setVisitedKey] = useState<string | null>(() =>
-    isFocused ? targetKey : null,
-  );
+  const [visitedKey, setVisitedKey] = useState<string | null>(() => (isFocused ? targetKey : null));
 
   if (isFocused && visitedKey !== targetKey) {
     setVisitedKey(targetKey);

@@ -86,9 +86,16 @@ export interface RoleBadgesProps {
   skipPro?: boolean;
   /** 个人主页彩色封面模式（半透明浅色胶囊） */
   onCover?: boolean;
+  /** 紧凑列表最多展示前 N 枚身份徽章 */
+  maxBadges?: number;
 }
 
-export function RoleBadges({ badges, skipPro = false, onCover = false }: RoleBadgesProps) {
+export function RoleBadges({
+  badges,
+  skipPro = false,
+  onCover = false,
+  maxBadges,
+}: RoleBadgesProps) {
   const { colors } = useAppTheme();
 
   if (!badges || badges.length === 0) return null;
@@ -106,10 +113,12 @@ export function RoleBadges({ badges, skipPro = false, onCover = false }: RoleBad
   }
 
   if (visuals.length === 0) return null;
+  const visibleVisuals =
+    typeof maxBadges === 'number' && maxBadges > 0 ? visuals.slice(0, maxBadges) : visuals;
 
   return (
     <>
-      {visuals.map((item) => {
+      {visibleVisuals.map((item) => {
         const palette = getToneColors(item.tone, colors.isDark, onCover);
         return (
           <View
@@ -125,11 +134,7 @@ export function RoleBadges({ badges, skipPro = false, onCover = false }: RoleBad
             ]}
           >
             <Text
-              style={[
-                styles.text,
-                onCover ? styles.textCover : null,
-                { color: palette.fg },
-              ]}
+              style={[styles.text, onCover ? styles.textCover : null, { color: palette.fg }]}
               numberOfLines={1}
               allowFontScaling={false}
             >

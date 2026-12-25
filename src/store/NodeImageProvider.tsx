@@ -145,4 +145,3 @@ export function NodeImageProvider({ children }: { children: React.ReactNode }) {
 export function useNodeImageConfig() {
   return useContext(NodeImageContext);
 }
-

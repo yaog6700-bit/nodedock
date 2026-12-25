@@ -36,6 +36,7 @@ let snapshot: KeywordAlertSettings = DEFAULT_SETTINGS;
 let highlightKeywords: readonly string[] = EMPTY_KEYWORDS;
 let loaded = false;
 let loadPromise: Promise<KeywordAlertSettings> | null = null;
+let mutationQueue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -44,8 +45,7 @@ function emit() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!loaded) {
-    loaded = true;
+  if (!loaded && !loadPromise) {
     void loadKeywordAlertSettings();
   }
   return () => {
@@ -85,12 +85,18 @@ function apply(next: KeywordAlertSettings) {
 }
 
 export function loadKeywordAlertSettings(): Promise<KeywordAlertSettings> {
+  if (loaded) return Promise.resolve(snapshot);
   if (loadPromise) return loadPromise;
-  loadPromise = readKeywordAlertSettings().then((settings) => {
-    loaded = true;
-    apply(settings);
-    return settings;
-  });
+  loadPromise = readKeywordAlertSettings()
+    .then((settings) => {
+      loaded = true;
+      apply(settings);
+      return settings;
+    })
+    .catch((err) => {
+      loadPromise = null;
+      throw err;
+    });
   return loadPromise;
 }
 
@@ -111,42 +117,59 @@ export function useHighlightKeywords(): readonly string[] {
   );
 }
 
-async function update(partial: Partial<KeywordAlertSettings>): Promise<void> {
-  await loadKeywordAlertSettings();
-  apply({ ...snapshot, ...partial });
+function enqueueKeywordMutation<T>(fn: () => Promise<T>): Promise<T> {
+  const next = mutationQueue.then(fn, fn);
+  mutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 /** 只保存总开关的值；请求权限、注册后台任务见 backgroundNotifications.enableKeywordAlerts。 */
 export async function saveKeywordAlertEnabled(enabled: boolean): Promise<void> {
-  await update({ enabled });
-  await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_ENABLED, enabled ? '1' : '0');
+  await enqueueKeywordMutation(async () => {
+    await loadKeywordAlertSettings();
+    apply({ ...snapshot, enabled });
+    await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_ENABLED, enabled ? '1' : '0');
+  });
 }
 
 /** 添加关键词；返回错误信息，成功返回 null。 */
 export async function addKeywordAlertKeyword(raw: string): Promise<string | null> {
-  await loadKeywordAlertSettings();
-  const error = validateKeyword(raw, snapshot.keywords);
-  if (error) return error;
-  const keywords = [...snapshot.keywords, normalizeKeyword(raw)];
-  await update({ keywords });
-  await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_KEYWORDS, JSON.stringify(keywords));
-  return null;
+  return enqueueKeywordMutation(async () => {
+    await loadKeywordAlertSettings();
+    const error = validateKeyword(raw, snapshot.keywords);
+    if (error) return error;
+    const keywords = [...snapshot.keywords, normalizeKeyword(raw)];
+    apply({ ...snapshot, keywords });
+    await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_KEYWORDS, JSON.stringify(keywords));
+    return null;
+  });
 }
 
 export async function removeKeywordAlertKeyword(keyword: string): Promise<void> {
-  await loadKeywordAlertSettings();
-  const keywords = snapshot.keywords.filter((item) => item !== keyword);
-  await update({ keywords });
-  await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_KEYWORDS, JSON.stringify(keywords));
+  await enqueueKeywordMutation(async () => {
+    await loadKeywordAlertSettings();
+    const keywords = snapshot.keywords.filter((item) => item !== keyword);
+    apply({ ...snapshot, keywords });
+    await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_KEYWORDS, JSON.stringify(keywords));
+  });
 }
 
 export async function saveKeywordAlertNodeScope(nodes: readonly string[]): Promise<void> {
-  const nodeScope = sanitizeNodeScope([...nodes]);
-  await update({ nodeScope });
-  await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_NODES, JSON.stringify(nodeScope));
+  await enqueueKeywordMutation(async () => {
+    await loadKeywordAlertSettings();
+    const nodeScope = sanitizeNodeScope([...nodes]);
+    apply({ ...snapshot, nodeScope });
+    await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_NODES, JSON.stringify(nodeScope));
+  });
 }
 
 export async function saveKeywordHighlight(highlight: boolean): Promise<void> {
-  await update({ highlight });
-  await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_HIGHLIGHT, highlight ? '1' : '0');
+  await enqueueKeywordMutation(async () => {
+    await loadKeywordAlertSettings();
+    apply({ ...snapshot, highlight });
+    await setPrefItem(STORAGE_KEYS.KEYWORD_ALERT_HIGHLIGHT, highlight ? '1' : '0');
+  });
 }

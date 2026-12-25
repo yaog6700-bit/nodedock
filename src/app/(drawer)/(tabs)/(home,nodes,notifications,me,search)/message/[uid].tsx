@@ -1,11 +1,14 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -24,6 +27,7 @@ import {
 } from '@/components/NodeSeekStickerPanel';
 import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
+import { getIosNativeFormScreenOptions } from '@/components/settings/SettingsRows';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -94,7 +98,11 @@ function MessageBubble({
     return (
       <View style={[styles.messageRow, styles.messageRowMine]}>
         {message.pending ? (
-          <ActivityIndicator size="small" color={colors.textTertiary} style={styles.pendingSpinner} />
+          <ActivityIndicator
+            size="small"
+            color={colors.textTertiary}
+            style={styles.pendingSpinner}
+          />
         ) : null}
         {bubble}
       </View>
@@ -119,7 +127,7 @@ export default function MessageThreadScreen() {
   const { colors } = useAppTheme();
   const { hasWebSession } = useAuth();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ uid?: string; name?: string }>();
+  const params = useLocalSearchParams<{ uid?: string; name?: string; username?: string }>();
   const peerUid = Number(params.uid) || 0;
 
   const { data, isLoading, error, refetch, isRefetching } = useMessageThread(peerUid);
@@ -128,12 +136,22 @@ export default function MessageThreadScreen() {
   const [draft, setDraft] = useState('');
   const [stickerPanelOpen, setStickerPanelOpen] = useState(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const listRef = useRef<FlatList<ChatRow>>(null);
   const selectionRef = useRef<TextSelectionRange | null>(null);
+  const layoutHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const didInitialScrollRef = useRef(false);
+  const prevRowCountRef = useRef(0);
 
-  const peerName = data?.peer.username || params.name || `用户 ${peerUid}`;
+  useEffect(() => {
+    didInitialScrollRef.current = false;
+    prevRowCountRef.current = 0;
+  }, [peerUid]);
+
+  const peerName = data?.peer.username || params.name || params.username || `用户 ${peerUid}`;
   const peerAvatar = data?.peer.avatar;
 
-  // 倒序 FlatList：最新消息贴底，键盘弹出 / 新消息无需手动滚动
+  // 正序 FlatList：避免 inverted (scaleY: -1) 在 iOS 26 透明导航栏下把系统顶部 UIScrollEdgeEffect 遮罩倒置压在底部私信气泡上
   const rows = useMemo<ChatRow[]>(() => {
     const list = data?.messages ?? [];
     const out: ChatRow[] = [];
@@ -145,8 +163,18 @@ export default function MessageThreadScreen() {
       out.push({ type: 'message', key: `m-${message.id}`, message });
       prevCreated = message.created;
     }
-    return out.reverse();
+    return out;
   }, [data?.messages]);
+
+  const scrollToLatestIfOverflow = useCallback((animated: boolean) => {
+    if (
+      contentHeightRef.current > 0 &&
+      layoutHeightRef.current > 0 &&
+      contentHeightRef.current > layoutHeightRef.current
+    ) {
+      listRef.current?.scrollToEnd({ animated });
+    }
+  }, []);
 
   const keyboard = useAnimatedKeyboard();
   const bottomInset = Math.max(insets.bottom, spacing.sm);
@@ -204,7 +232,7 @@ export default function MessageThreadScreen() {
   if (!hasWebSession) {
     return (
       <SafeScreen>
-        <Stack.Screen options={{ title: '私信' }} />
+        <Stack.Screen options={getIosNativeFormScreenOptions('私信', colors.isDark)} />
         <EmptyState
           icon="chatbubbles-outline"
           title="登录后查看私信"
@@ -216,10 +244,75 @@ export default function MessageThreadScreen() {
   }
 
   const canSend = draft.trim().length > 0 && !sendMutation.isPending;
+  const isIos = Platform.OS === 'ios';
+  const useLiquidGlass = isIos && isLiquidGlassAvailable();
+  const glassColorScheme = colors.isDark ? 'dark' : 'light';
+  const listTopClearance = isIos ? insets.top + 56 : spacing.md;
+
+  const stickerToggleButtonContent = (
+    <Pressable
+      hitSlop={6}
+      onPress={handleToggleSticker}
+      accessibilityRole="button"
+      accessibilityLabel={stickerPanelOpen ? '切换键盘' : '插入表情'}
+      style={({ pressed }) => [
+        isIos ? styles.iosStickerBtn : styles.iconBtn,
+        { opacity: pressed ? 0.6 : 1 },
+      ]}
+    >
+      {isIos ? (
+        <SymbolView
+          name={stickerPanelOpen ? 'keyboard' : 'face.smiling'}
+          size={20}
+          tintColor={colors.textSecondary}
+        />
+      ) : (
+        <Ionicons
+          name={stickerPanelOpen ? 'keypad-outline' : 'happy-outline'}
+          size={24}
+          color={colors.textSecondary}
+        />
+      )}
+    </Pressable>
+  );
+
+  const sendButton = (
+    <Pressable
+      onPress={() => void handleSend()}
+      disabled={!canSend}
+      accessibilityRole="button"
+      accessibilityLabel="发送私信"
+      style={({ pressed }) => [
+        isIos ? styles.iosSendBtn : styles.sendBtn,
+        {
+          backgroundColor: canSend
+            ? pressed
+              ? colors.brandPressed
+              : colors.brand
+            : isIos
+              ? `${colors.textTertiary}24`
+              : colors.surface2,
+        },
+      ]}
+    >
+      {sendMutation.isPending ? (
+        <ActivityIndicator size="small" color="#FFFFFF" />
+      ) : isIos ? (
+        <SymbolView
+          name="arrow.up"
+          size={15}
+          weight="bold"
+          tintColor={canSend ? '#FFFFFF' : colors.textTertiary}
+        />
+      ) : (
+        <Ionicons name="arrow-up" size={18} color={canSend ? '#FFFFFF' : colors.textTertiary} />
+      )}
+    </Pressable>
+  );
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: peerName }} />
+      <Stack.Screen options={getIosNativeFormScreenOptions(peerName, colors.isDark)} />
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon="safari"
@@ -254,13 +347,42 @@ export default function MessageThreadScreen() {
           />
         ) : (
           <FlatList
+            ref={listRef}
             data={rows}
-            inverted
+            style={styles.flex}
             keyExtractor={(item) => item.key}
+            contentInsetAdjustmentBehavior="never"
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.listContent}
-            ListFooterComponent={
+            onLayout={(e) => {
+              const prevHeight = layoutHeightRef.current;
+              const nextHeight = e.nativeEvent.layout.height;
+              layoutHeightRef.current = nextHeight;
+              if (prevHeight > 0 && nextHeight < prevHeight - 40) {
+                scrollToLatestIfOverflow(true);
+              } else if (!didInitialScrollRef.current && rows.length > 0) {
+                didInitialScrollRef.current = true;
+                prevRowCountRef.current = rows.length;
+                scrollToLatestIfOverflow(false);
+              }
+            }}
+            onContentSizeChange={(_w, h) => {
+              contentHeightRef.current = h;
+              if (rows.length === 0) return;
+              if (!didInitialScrollRef.current) {
+                didInitialScrollRef.current = true;
+                prevRowCountRef.current = rows.length;
+                scrollToLatestIfOverflow(false);
+              } else if (rows.length > prevRowCountRef.current) {
+                prevRowCountRef.current = rows.length;
+                scrollToLatestIfOverflow(true);
+              }
+            }}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingTop: listTopClearance, paddingBottom: spacing.md },
+            ]}
+            ListHeaderComponent={
               isRefetching ? (
                 <ActivityIndicator style={styles.topSpinner} color={colors.textTertiary} />
               ) : undefined
@@ -290,68 +412,100 @@ export default function MessageThreadScreen() {
 
         <Animated.View
           style={[
-            styles.composer,
-            { backgroundColor: colors.card, borderTopColor: colors.divider },
+            isIos
+              ? styles.iosComposerWrap
+              : [styles.composer, { backgroundColor: colors.card, borderTopColor: colors.divider }],
             composerStyle,
           ]}
         >
-          <View style={styles.composerRow}>
-            <Pressable
-              hitSlop={6}
-              onPress={handleToggleSticker}
-              accessibilityRole="button"
-              accessibilityLabel={stickerPanelOpen ? '切换键盘' : '插入表情'}
-              style={({ pressed }) => [styles.iconBtn, { opacity: pressed ? 0.6 : 1 }]}
-            >
-              <Ionicons
-                name={stickerPanelOpen ? 'keypad-outline' : 'happy-outline'}
-                size={24}
-                color={colors.textSecondary}
+          {isIos ? (
+            useLiquidGlass ? (
+              <View style={styles.iosComposerRow}>
+                <GlassView
+                  glassEffectStyle="regular"
+                  isInteractive
+                  colorScheme={glassColorScheme}
+                  style={styles.iosStickerGlass}
+                >
+                  {stickerToggleButtonContent}
+                </GlassView>
+                <GlassView
+                  glassEffectStyle="regular"
+                  isInteractive
+                  colorScheme={glassColorScheme}
+                  style={styles.iosInputCapsuleGlass}
+                >
+                  <TextInput
+                    ref={inputRef}
+                    value={draft}
+                    onChangeText={setDraft}
+                    onFocus={() => setStickerPanelOpen(false)}
+                    onSelectionChange={(e) => {
+                      selectionRef.current = e.nativeEvent.selection;
+                    }}
+                    placeholder="发私信..."
+                    placeholderTextColor={colors.textTertiary}
+                    multiline
+                    style={[styles.iosCapsuleInput, { color: colors.textPrimary }]}
+                  />
+                  {sendButton}
+                </GlassView>
+              </View>
+            ) : (
+              <View style={styles.iosComposerRow}>
+                <View
+                  style={[
+                    styles.iosStickerFallback,
+                    { backgroundColor: colors.card, borderColor: colors.divider },
+                  ]}
+                >
+                  {stickerToggleButtonContent}
+                </View>
+                <View
+                  style={[
+                    styles.iosInputCapsuleFallback,
+                    { backgroundColor: colors.card, borderColor: colors.divider },
+                  ]}
+                >
+                  <TextInput
+                    ref={inputRef}
+                    value={draft}
+                    onChangeText={setDraft}
+                    onFocus={() => setStickerPanelOpen(false)}
+                    onSelectionChange={(e) => {
+                      selectionRef.current = e.nativeEvent.selection;
+                    }}
+                    placeholder="发私信..."
+                    placeholderTextColor={colors.textTertiary}
+                    multiline
+                    style={[styles.iosCapsuleInput, { color: colors.textPrimary }]}
+                  />
+                  {sendButton}
+                </View>
+              </View>
+            )
+          ) : (
+            <View style={styles.composerRow}>
+              {stickerToggleButtonContent}
+              <TextInput
+                ref={inputRef}
+                value={draft}
+                onChangeText={setDraft}
+                onFocus={() => setStickerPanelOpen(false)}
+                onSelectionChange={(e) => {
+                  selectionRef.current = e.nativeEvent.selection;
+                }}
+                placeholder="发私信..."
+                placeholderTextColor={colors.textTertiary}
+                multiline
+                style={[
+                  styles.input,
+                  { backgroundColor: colors.surface2, color: colors.textPrimary },
+                ]}
               />
-            </Pressable>
-            <TextInput
-              ref={inputRef}
-              value={draft}
-              onChangeText={setDraft}
-              onFocus={() => setStickerPanelOpen(false)}
-              onSelectionChange={(e) => {
-                selectionRef.current = e.nativeEvent.selection;
-              }}
-              placeholder="发私信..."
-              placeholderTextColor={colors.textTertiary}
-              multiline
-              style={[
-                styles.input,
-                { backgroundColor: colors.surface2, color: colors.textPrimary },
-              ]}
-            />
-            <Pressable
-              onPress={() => void handleSend()}
-              disabled={!canSend}
-              accessibilityRole="button"
-              accessibilityLabel="发送私信"
-              style={({ pressed }) => [
-                styles.sendBtn,
-                {
-                  backgroundColor: canSend
-                    ? pressed
-                      ? colors.brandPressed
-                      : colors.brand
-                    : colors.surface2,
-                },
-              ]}
-            >
-              {sendMutation.isPending ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Ionicons
-                  name="arrow-up"
-                  size={18}
-                  color={canSend ? '#FFFFFF' : colors.textTertiary}
-                />
-              )}
-            </Pressable>
-          </View>
+              {sendButton}
+            </View>
+          )}
           {stickerPanelOpen ? (
             <NodeSeekStickerPanel
               onSelectSticker={handleSelectSticker}
@@ -383,8 +537,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    // inverted 列表中空状态会被翻转，这里翻回来
-    transform: [{ scaleY: -1 }],
     paddingVertical: spacing.xxl,
   },
   emptyText: {
@@ -460,8 +612,78 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iosComposerWrap: {
+    backgroundColor: 'transparent',
+    paddingTop: spacing.xs,
+  },
+  iosComposerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: spacing.md,
+  },
+  iosStickerGlass: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  iosStickerFallback: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  iosStickerBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosInputCapsuleGlass: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    minHeight: 40,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    paddingLeft: 14,
+    paddingRight: 5,
+    paddingVertical: 4,
+    overflow: 'hidden',
+  },
+  iosInputCapsuleFallback: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    minHeight: 40,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 14,
+    paddingRight: 5,
+    paddingVertical: 4,
+    overflow: 'hidden',
+  },
+  iosCapsuleInput: {
+    flex: 1,
+    minHeight: 32,
+    maxHeight: 120,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingRight: 8,
+    fontSize: 16,
+    lineHeight: 20,
+  },
+  iosSendBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   stickerPanel: {
     marginTop: spacing.sm,
   },
 });
-

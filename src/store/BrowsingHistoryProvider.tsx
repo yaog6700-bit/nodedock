@@ -1,4 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  startTransition,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { TopicSummary } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
@@ -32,8 +42,95 @@ const BrowsingHistoryContext = createContext<BrowsingHistoryContextValue>({
   clearHistory: async () => {},
 });
 
-// 已读主题 ID 单独放一个 context：列表卡片只订阅它，浏览记录排序变化不会触发额外的比较逻辑。
-const ReadTopicIdsContext = createContext<ReadonlySet<number>>(new Set());
+export interface ViewedTopicIdsStore {
+  isViewed: (topicId: number) => boolean;
+  subscribe: (topicId: number, listener: () => void) => () => void;
+  syncFromItems: (items: readonly { id: number }[]) => void;
+}
+
+/**
+ * 按 topicId 粒度维护已读集合与订阅者：
+ * 只有状态真正发生切换（未读 <-> 已读）的单个 topicId 订阅者会被通知，
+ * 避免点开一篇帖子导致整个列表 50+ 张卡片全部重渲染。
+ */
+export function createViewedTopicIdsStore(
+  initialItems: readonly { id: number }[] = [],
+): ViewedTopicIdsStore {
+  let viewedIds = new Set<number>();
+  for (const item of initialItems) {
+    if (item.id > 0) {
+      viewedIds.add(item.id);
+    }
+  }
+  const listenersById = new Map<number, Set<() => void>>();
+
+  const notifyId = (topicId: number) => {
+    const listeners = listenersById.get(topicId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of Array.from(listeners)) {
+      listener();
+    }
+  };
+
+  return {
+    isViewed(topicId: number) {
+      return topicId > 0 && viewedIds.has(topicId);
+    },
+    subscribe(topicId: number, listener: () => void) {
+      if (topicId <= 0) {
+        return () => {};
+      }
+      let listeners = listenersById.get(topicId);
+      if (!listeners) {
+        listeners = new Set();
+        listenersById.set(topicId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const current = listenersById.get(topicId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          listenersById.delete(topicId);
+        }
+      };
+    },
+    syncFromItems(items: readonly { id: number }[]) {
+      const nextIds = new Set<number>();
+      for (const item of items) {
+        if (item.id > 0) {
+          nextIds.add(item.id);
+        }
+      }
+
+      const changedIds: number[] = [];
+      for (const id of nextIds) {
+        if (!viewedIds.has(id)) {
+          changedIds.push(id);
+        }
+      }
+      for (const id of viewedIds) {
+        if (!nextIds.has(id)) {
+          changedIds.push(id);
+        }
+      }
+
+      viewedIds = nextIds;
+      for (const id of changedIds) {
+        notifyId(id);
+      }
+    },
+  };
+}
+
+const EMPTY_VIEWED_STORE: ViewedTopicIdsStore = {
+  isViewed: () => false,
+  subscribe: () => () => {},
+  syncFromItems: () => {},
+};
+
+const ViewedTopicIdsContext = createContext<ViewedTopicIdsStore>(EMPTY_VIEWED_STORE);
+const noopUnsubscribe = () => {};
 
 const BrowsingHistoryActionsContext = createContext<BrowsingHistoryActionsContextValue>({
   recordTopicView: () => {},
@@ -148,72 +245,150 @@ function sanitizeHistory(raw: unknown): BrowsingHistoryItem[] {
 
 export function BrowsingHistoryProvider({ children }: { children: React.ReactNode }) {
   const { accountKey, isHydrated } = useAuth();
-  const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [scopedState, setScopedState] = useState<{
+    accountKey: string;
+    items: BrowsingHistoryItem[];
+    isLoaded: boolean;
+  }>({ accountKey, items: [], isLoaded: false });
+  const [viewedStore] = useState(() => createViewedTopicIdsStore());
+  const stateRef = useRef<{
+    accountKey: string;
+    items: BrowsingHistoryItem[];
+    clearedBeforeLoad: boolean;
+    removedIdsBeforeLoad: Set<number>;
+  }>({
+    accountKey,
+    items: [],
+    clearedBeforeLoad: false,
+    removedIdsBeforeLoad: new Set(),
+  });
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  // 账号切换时立即隔离内存状态与已读标记集合，绝不短暂暴露上一账号的已读态
+  if (scopedState.accountKey !== accountKey) {
+    setScopedState({ accountKey, items: [], isLoaded: false });
+  }
+  if (stateRef.current.accountKey !== accountKey) {
+    stateRef.current = {
+      accountKey,
+      items: [],
+      clearedBeforeLoad: false,
+      removedIdsBeforeLoad: new Set(),
+    };
+  }
+
+  const enqueueScopedPersist = useCallback((targetAccountKey: string, serialized: string) => {
+    const task = persistQueueRef.current.then(
+      () => setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, targetAccountKey, serialized),
+      () => setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, targetAccountKey, serialized),
+    );
+    persistQueueRef.current = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }, []);
+
+  useEffect(() => {
+    if (stateRef.current.accountKey === accountKey) {
+      viewedStore.syncFromItems(stateRef.current.items);
+    } else {
+      viewedStore.syncFromItems([]);
+    }
+  }, [accountKey, viewedStore]);
 
   useEffect(() => {
     if (!isHydrated) return;
     let active = true;
+    const loadingAccountKey = accountKey;
     (async () => {
       try {
-        const saved = await getScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey);
-        if (!active) return;
-        if (saved) {
-          setItems(sanitizeHistory(JSON.parse(saved)));
-        } else {
-          setItems([]);
+        const saved = await getScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, loadingAccountKey);
+        if (!active || stateRef.current.accountKey !== loadingAccountKey) return;
+        const parsed = saved ? sanitizeHistory(JSON.parse(saved)) : [];
+        const cur = stateRef.current;
+        if (cur.clearedBeforeLoad) {
+          viewedStore.syncFromItems(cur.items);
+          setScopedState({ accountKey: loadingAccountKey, items: cur.items, isLoaded: true });
+          return;
         }
+        if (cur.items.length > 0 || cur.removedIdsBeforeLoad.size > 0) {
+          const seen = new Set<number>(cur.items.map((it) => it.id));
+          for (const removedId of cur.removedIdsBeforeLoad) {
+            seen.add(removedId);
+          }
+          const merged = [...cur.items, ...parsed.filter((it) => !seen.has(it.id))].slice(
+            0,
+            MAX_HISTORY_ITEMS,
+          );
+          cur.items = merged;
+          viewedStore.syncFromItems(merged);
+          setScopedState({ accountKey: loadingAccountKey, items: merged, isLoaded: true });
+          void enqueueScopedPersist(loadingAccountKey, JSON.stringify(merged));
+          return;
+        }
+        cur.items = parsed;
+        viewedStore.syncFromItems(parsed);
+        setScopedState({ accountKey: loadingAccountKey, items: parsed, isLoaded: true });
       } catch {
-        if (active) {
-          setItems([]);
-        }
-      } finally {
-        if (active) {
-          setIsLoaded(true);
+        if (active && stateRef.current.accountKey === loadingAccountKey) {
+          const curItems = stateRef.current.items;
+          viewedStore.syncFromItems(curItems);
+          setScopedState({ accountKey: loadingAccountKey, items: curItems, isLoaded: true });
         }
       }
     })();
     return () => {
       active = false;
     };
-  }, [accountKey, isHydrated]);
+  }, [accountKey, enqueueScopedPersist, isHydrated, viewedStore]);
 
   const recordTopicView = useCallback(
     (topic: TopicSummary) => {
       if (!topic || !topic.id || !topic.title?.trim()) return;
       const nextItem = toHistoryItem(topic, Date.now());
-      setItems((prev) => {
-        const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
-          0,
-          MAX_HISTORY_ITEMS,
+      const cur = stateRef.current;
+      cur.removedIdsBeforeLoad.delete(topic.id);
+      const next = [nextItem, ...cur.items.filter((item) => item.id !== topic.id)].slice(
+        0,
+        MAX_HISTORY_ITEMS,
+      );
+      cur.items = next;
+      viewedStore.syncFromItems(next);
+      void enqueueScopedPersist(accountKey, JSON.stringify(next));
+      startTransition(() => {
+        setScopedState((prev) =>
+          prev.accountKey === accountKey ? { ...prev, items: next } : prev,
         );
-        void setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify(next));
-        return next;
       });
     },
-    [accountKey],
+    [accountKey, enqueueScopedPersist, viewedStore],
   );
 
   const removeHistoryItem = useCallback(
     (topicId: number) => {
-      setItems((prev) => {
-        const next = prev.filter((item) => item.id !== topicId);
-        void setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify(next));
-        return next;
-      });
+      const cur = stateRef.current;
+      cur.removedIdsBeforeLoad.add(topicId);
+      const next = cur.items.filter((item) => item.id !== topicId);
+      cur.items = next;
+      viewedStore.syncFromItems(next);
+      setScopedState((prev) => (prev.accountKey === accountKey ? { ...prev, items: next } : prev));
+      void enqueueScopedPersist(accountKey, JSON.stringify(next));
     },
-    [accountKey],
+    [accountKey, enqueueScopedPersist, viewedStore],
   );
 
   const clearHistory = useCallback(async () => {
-    setItems([]);
-    await setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify([]));
-  }, [accountKey]);
+    const cur = stateRef.current;
+    cur.clearedBeforeLoad = true;
+    cur.items = [];
+    viewedStore.syncFromItems([]);
+    setScopedState((prev) => (prev.accountKey === accountKey ? { ...prev, items: [] } : prev));
+    await enqueueScopedPersist(accountKey, JSON.stringify([]));
+  }, [accountKey, enqueueScopedPersist, viewedStore]);
 
-  const readTopicIds = useMemo<ReadonlySet<number>>(
-    () => new Set(items.map((item) => item.id)),
-    [items],
-  );
+  const items = scopedState.accountKey === accountKey ? scopedState.items : [];
+  const isLoaded = scopedState.accountKey === accountKey ? scopedState.isLoaded : false;
 
   const actionsValue = useMemo<BrowsingHistoryActionsContextValue>(
     () => ({
@@ -236,11 +411,11 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   );
 
   return (
-    <BrowsingHistoryActionsContext.Provider value={actionsValue}>
-      <BrowsingHistoryContext.Provider value={value}>
-        <ReadTopicIdsContext.Provider value={readTopicIds}>{children}</ReadTopicIdsContext.Provider>
-      </BrowsingHistoryContext.Provider>
-    </BrowsingHistoryActionsContext.Provider>
+    <ViewedTopicIdsContext.Provider value={viewedStore}>
+      <BrowsingHistoryActionsContext.Provider value={actionsValue}>
+        <BrowsingHistoryContext.Provider value={value}>{children}</BrowsingHistoryContext.Provider>
+      </BrowsingHistoryActionsContext.Provider>
+    </ViewedTopicIdsContext.Provider>
   );
 }
 
@@ -248,9 +423,23 @@ export function useBrowsingHistory() {
   return useContext(BrowsingHistoryContext);
 }
 
-/** 主题是否在当前账号的浏览记录里（最近 200 条），用于列表的已读标记。 */
-export function useIsTopicRead(topicId: number): boolean {
-  return useContext(ReadTopicIdsContext).has(topicId);
+/** 主题是否在当前账号的浏览记录里（按单帖 ID 细粒度订阅），用于列表的已读标题变淡。 */
+export function useIsTopicRead(topicId: number, enabled = true): boolean {
+  const viewedStore = useContext(ViewedTopicIdsContext);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || topicId <= 0) {
+        return noopUnsubscribe;
+      }
+      return viewedStore.subscribe(topicId, onStoreChange);
+    },
+    [enabled, topicId, viewedStore],
+  );
+  const getSnapshot = useCallback(
+    () => (enabled && topicId > 0 ? viewedStore.isViewed(topicId) : false),
+    [enabled, topicId, viewedStore],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useBrowsingHistoryActions() {

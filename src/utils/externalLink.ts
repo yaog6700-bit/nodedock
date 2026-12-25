@@ -2,6 +2,8 @@ import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Linking, Platform } from 'react-native';
 
+import { nativeOpenUniversalLink } from '@/utils/cookieBridge';
+
 export type ExternalLinkMode = 'in_app' | 'external';
 
 let runtimeExternalLinkMode: ExternalLinkMode = 'in_app';
@@ -78,13 +80,24 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
 
+  // SFSafariViewController 初始化直开 https 链接时系统不会触发 Universal Links（导致已安装 GitHub / YouTube / X 等客户端仍被困在网页弹窗）；
+  // 先用 `.universalLinksOnly: true` 尝试唤起已安装的原生 App，未命中时再无缝回退到应用内 SFSafariViewController。
+  if (Platform.OS === 'ios') {
+    const openedInApp = await nativeOpenUniversalLink(safeUrl);
+    if (openedInApp) {
+      return;
+    }
+  }
+
   try {
     await WebBrowser.openBrowserAsync(
       safeUrl,
       Platform.OS === 'ios'
         ? {
             presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-            dismissButtonStyle: 'done',
+            dismissButtonStyle: 'close',
+            enableBarCollapsing: true,
+            controlsColor: '#1570EF',
           }
         : undefined,
     );

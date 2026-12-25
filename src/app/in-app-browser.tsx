@@ -1,6 +1,9 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useQueryClient } from '@tanstack/react-query';
+import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -158,69 +161,267 @@ export default function InAppBrowserScreen() {
     }
   };
 
+  const handleClose = useCallback(() => {
+    void Haptics.selectionAsync();
+    void syncCookiesAndRetryFailedQueries().finally(() => {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/');
+      }
+    });
+  }, [syncCookiesAndRetryFailedQueries]);
+
+  const isIos = Platform.OS === 'ios';
+  const useLiquidGlass = isIos && isLiquidGlassAvailable();
+  const glassColorScheme = colors.isDark ? 'dark' : 'light';
+
+  const iosTopHeader = (
+    <View
+      style={[
+        styles.iosHeaderWrap,
+        {
+          paddingTop: insets.top + 6,
+          backgroundColor: useLiquidGlass ? colors.canvas : colors.card,
+          borderBottomWidth: useLiquidGlass ? 0 : StyleSheet.hairlineWidth,
+          borderBottomColor: colors.divider,
+        },
+      ]}
+    >
+      {useLiquidGlass ? (
+        <GlassContainer spacing={10} style={styles.iosHeaderRow}>
+          <GlassView
+            glassEffectStyle="regular"
+            isInteractive
+            colorScheme={glassColorScheme}
+            style={styles.iosHeaderCircle}
+          >
+            <Pressable
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="关闭浏览器"
+              onPress={handleClose}
+              style={({ pressed }) => [styles.iosCirclePress, pressed && { opacity: 0.65 }]}
+            >
+              <SymbolView name="xmark" size={15} weight="semibold" tintColor={colors.textPrimary} />
+            </Pressable>
+          </GlassView>
+
+          <GlassView
+            glassEffectStyle="regular"
+            colorScheme={glassColorScheme}
+            style={styles.iosAddressCapsule}
+          >
+            <SymbolView name="lock.fill" size={11} tintColor={colors.textSecondary} />
+            <Text numberOfLines={1} style={[styles.iosAddressText, { color: colors.textPrimary }]}>
+              {pageTitle || hostLabel}
+            </Text>
+            {loading || !cookiesReady ? (
+              <ActivityIndicator
+                size="small"
+                color={colors.brand}
+                style={styles.iosInlineSpinner}
+              />
+            ) : null}
+          </GlassView>
+
+          <GlassView
+            glassEffectStyle="regular"
+            isInteractive
+            colorScheme={glassColorScheme}
+            style={styles.iosHeaderCircle}
+          >
+            <Pressable
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="在 Safari 中打开"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void handleOpenExternal();
+              }}
+              style={({ pressed }) => [styles.iosCirclePress, pressed && { opacity: 0.65 }]}
+            >
+              <SymbolView name="safari" size={17} tintColor={colors.brand} />
+            </Pressable>
+          </GlassView>
+        </GlassContainer>
+      ) : (
+        <View style={styles.iosHeaderRow}>
+          <Pressable
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="关闭浏览器"
+            onPress={handleClose}
+            style={({ pressed }) => [styles.headerSideBtn, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={[typography.body, { color: colors.brand, fontWeight: '600' }]}>完成</Text>
+          </Pressable>
+          <View style={styles.titleCenter}>
+            <Text
+              numberOfLines={1}
+              style={[
+                typography.body,
+                { color: colors.textPrimary, fontWeight: '600', fontSize: 15 },
+              ]}
+            >
+              {pageTitle || hostLabel}
+            </Text>
+            <View style={styles.hostRow}>
+              <SymbolView name="lock.fill" size={10} tintColor={colors.textTertiary} />
+              <Text
+                numberOfLines={1}
+                style={[typography.metadata, { color: colors.textTertiary, fontSize: 11 }]}
+              >
+                {hostLabel}
+              </Text>
+            </View>
+          </View>
+          <Pressable
+            hitSlop={10}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              void handleOpenExternal();
+            }}
+            accessibilityLabel="在 Safari 中打开"
+            style={({ pressed }) => [
+              styles.headerSideBtn,
+              styles.headerRightBtn,
+              pressed && { opacity: 0.6 },
+            ]}
+          >
+            <SymbolView name="safari" size={19} tintColor={colors.brand} />
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+
+  const iosToolbarButtons = (
+    <View style={styles.iosToolbarInner}>
+      <Pressable
+        hitSlop={10}
+        disabled={!canGoBack}
+        accessibilityRole="button"
+        accessibilityLabel="后退"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          webViewRef.current?.goBack();
+        }}
+        style={({ pressed }) => [
+          styles.toolBtn,
+          (!canGoBack || pressed) && { opacity: !canGoBack ? 0.32 : 0.6 },
+        ]}
+      >
+        <SymbolView name="chevron.backward" size={18} weight="medium" tintColor={colors.brand} />
+      </Pressable>
+
+      <Pressable
+        hitSlop={10}
+        disabled={!canGoForward}
+        accessibilityRole="button"
+        accessibilityLabel="前进"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          webViewRef.current?.goForward();
+        }}
+        style={({ pressed }) => [
+          styles.toolBtn,
+          (!canGoForward || pressed) && { opacity: !canGoForward ? 0.32 : 0.6 },
+        ]}
+      >
+        <SymbolView name="chevron.forward" size={18} weight="medium" tintColor={colors.brand} />
+      </Pressable>
+
+      <Pressable
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel="刷新页面"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          webViewRef.current?.reload();
+        }}
+        style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
+      >
+        <SymbolView name="arrow.clockwise" size={17} weight="medium" tintColor={colors.brand} />
+      </Pressable>
+
+      <Pressable
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel="分享链接"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          void handleShare();
+        }}
+        style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
+      >
+        <SymbolView name="square.and.arrow.up" size={17} weight="medium" tintColor={colors.brand} />
+      </Pressable>
+    </View>
+  );
+
   return (
-    <View style={[styles.root, { backgroundColor: colors.card }]}>
+    <View style={[styles.root, { backgroundColor: isIos ? colors.canvas : colors.card }]}>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* Top Header */}
-      <View
-        style={[
-          styles.header,
-          {
-            borderBottomColor: colors.divider,
-            paddingTop: insets.top + 6,
-          },
-        ]}
-      >
-        <Pressable
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="关闭浏览器"
-          onPress={() => {
-            void syncCookiesAndRetryFailedQueries().finally(() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/');
-              }
-            });
-          }}
-          style={({ pressed }) => [styles.headerSideBtn, pressed && { opacity: 0.6 }]}
-        >
-          <Text style={[typography.body, { color: colors.brand, fontWeight: '600' }]}>完成</Text>
-        </Pressable>
-
-        <View style={styles.titleCenter}>
-          <Text
-            numberOfLines={1}
-            style={[typography.body, { color: colors.textPrimary, fontWeight: '600', fontSize: 15 }]}
-          >
-            {pageTitle || hostLabel}
-          </Text>
-          <View style={styles.hostRow}>
-            <Ionicons name="lock-closed" size={10} color={colors.textTertiary} />
-            <Text
-              numberOfLines={1}
-              style={[typography.metadata, { color: colors.textTertiary, fontSize: 11 }]}
-            >
-              {hostLabel}
-            </Text>
-          </View>
-        </View>
-
-        <Pressable
-          hitSlop={10}
-          onPress={() => void handleOpenExternal()}
-          accessibilityLabel="在系统浏览器中打开"
-          style={({ pressed }) => [
-            styles.headerSideBtn,
-            styles.headerRightBtn,
-            pressed && { opacity: 0.6 },
+      {isIos ? (
+        iosTopHeader
+      ) : (
+        <View
+          style={[
+            styles.header,
+            {
+              borderBottomColor: colors.divider,
+              paddingTop: insets.top + 6,
+            },
           ]}
         >
-          <Ionicons name="compass-outline" size={21} color={colors.brand} />
-        </Pressable>
-      </View>
+          <Pressable
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="关闭浏览器"
+            onPress={handleClose}
+            style={({ pressed }) => [styles.headerSideBtn, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={[typography.body, { color: colors.brand, fontWeight: '600' }]}>完成</Text>
+          </Pressable>
+
+          <View style={styles.titleCenter}>
+            <Text
+              numberOfLines={1}
+              style={[
+                typography.body,
+                { color: colors.textPrimary, fontWeight: '600', fontSize: 15 },
+              ]}
+            >
+              {pageTitle || hostLabel}
+            </Text>
+            <View style={styles.hostRow}>
+              <Ionicons name="lock-closed" size={10} color={colors.textTertiary} />
+              <Text
+                numberOfLines={1}
+                style={[typography.metadata, { color: colors.textTertiary, fontSize: 11 }]}
+              >
+                {hostLabel}
+              </Text>
+            </View>
+          </View>
+
+          <Pressable
+            hitSlop={10}
+            onPress={() => void handleOpenExternal()}
+            accessibilityLabel="在系统浏览器中打开"
+            style={({ pressed }) => [
+              styles.headerSideBtn,
+              styles.headerRightBtn,
+              pressed && { opacity: 0.6 },
+            ]}
+          >
+            <Ionicons name="compass-outline" size={21} color={colors.brand} />
+          </Pressable>
+        </View>
+      )}
 
       {isVerifyMode ? (
         <View
@@ -232,9 +433,13 @@ export default function InAppBrowserScreen() {
             },
           ]}
         >
-          <Ionicons name="shield-checkmark-outline" size={15} color={colors.brand} />
+          {isIos ? (
+            <SymbolView name="checkmark.shield" size={15} tintColor={colors.brand} />
+          ) : (
+            <Ionicons name="shield-checkmark-outline" size={15} color={colors.brand} />
+          )}
           <Text style={[styles.verifyHintText, { color: colors.textPrimary }]}>
-            完成页面验证并显示正常网页后，点左上角「完成」将自动返回并刷新
+            完成页面验证并显示正常网页后，点左上角关闭将自动返回并刷新
           </Text>
         </View>
       ) : null}
@@ -254,6 +459,9 @@ export default function InAppBrowserScreen() {
             javaScriptEnabled
             domStorageEnabled
             allowsBackForwardNavigationGestures
+            contentInset={
+              useLiquidGlass ? { top: 0, left: 0, bottom: insets.bottom + 64, right: 0 } : undefined
+            }
             onLoadStart={() => setLoading(true)}
             onLoadEnd={() => {
               setLoading(false);
@@ -265,76 +473,99 @@ export default function InAppBrowserScreen() {
           />
         ) : null}
 
-        {loading || !cookiesReady ? (
+        {!useLiquidGlass && (loading || !cookiesReady) ? (
           <View pointerEvents="none" style={styles.loadingBadge}>
             <ActivityIndicator size="small" color={colors.brand} />
           </View>
         ) : null}
+
+        {useLiquidGlass ? (
+          <View
+            pointerEvents="box-none"
+            style={[styles.iosFloatingToolbarHost, { bottom: Math.max(insets.bottom, 10) }]}
+          >
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme={glassColorScheme}
+              style={styles.iosFloatingToolbarGlass}
+            >
+              {iosToolbarButtons}
+            </GlassView>
+          </View>
+        ) : null}
       </View>
 
-      {/* Bottom Browser Toolbar */}
-      <View
-        style={[
-          styles.toolbar,
-          {
-            backgroundColor: colors.card,
-            borderTopColor: colors.divider,
-            paddingBottom: Math.max(insets.bottom, 10),
-          },
-        ]}
-      >
-        <Pressable
-          hitSlop={10}
-          disabled={!canGoBack}
-          accessibilityRole="button"
-          accessibilityLabel="后退"
-          onPress={() => {
-            webViewRef.current?.goBack();
-          }}
-          style={({ pressed }) => [
-            styles.toolBtn,
-            (!canGoBack || pressed) && { opacity: !canGoBack ? 0.3 : 0.6 },
+      {/* Bottom Browser Toolbar (Android & older iOS fallback) */}
+      {!useLiquidGlass ? (
+        <View
+          style={[
+            styles.toolbar,
+            {
+              backgroundColor: colors.card,
+              borderTopColor: colors.divider,
+              paddingBottom: Math.max(insets.bottom, 10),
+            },
           ]}
         >
-          <Ionicons name="chevron-back" size={22} color={colors.brand} />
-        </Pressable>
+          {isIos ? (
+            iosToolbarButtons
+          ) : (
+            <>
+              <Pressable
+                hitSlop={10}
+                disabled={!canGoBack}
+                accessibilityRole="button"
+                accessibilityLabel="后退"
+                onPress={() => {
+                  webViewRef.current?.goBack();
+                }}
+                style={({ pressed }) => [
+                  styles.toolBtn,
+                  (!canGoBack || pressed) && { opacity: !canGoBack ? 0.3 : 0.6 },
+                ]}
+              >
+                <Ionicons name="chevron-back" size={22} color={colors.brand} />
+              </Pressable>
 
-        <Pressable
-          hitSlop={10}
-          disabled={!canGoForward}
-          accessibilityRole="button"
-          accessibilityLabel="前进"
-          onPress={() => {
-            webViewRef.current?.goForward();
-          }}
-          style={({ pressed }) => [
-            styles.toolBtn,
-            (!canGoForward || pressed) && { opacity: !canGoForward ? 0.3 : 0.6 },
-          ]}
-        >
-          <Ionicons name="chevron-forward" size={22} color={colors.brand} />
-        </Pressable>
+              <Pressable
+                hitSlop={10}
+                disabled={!canGoForward}
+                accessibilityRole="button"
+                accessibilityLabel="前进"
+                onPress={() => {
+                  webViewRef.current?.goForward();
+                }}
+                style={({ pressed }) => [
+                  styles.toolBtn,
+                  (!canGoForward || pressed) && { opacity: !canGoForward ? 0.3 : 0.6 },
+                ]}
+              >
+                <Ionicons name="chevron-forward" size={22} color={colors.brand} />
+              </Pressable>
 
-        <Pressable
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="刷新页面"
-          onPress={() => {
-            webViewRef.current?.reload();
-          }}
-          style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
-        >
-          <Ionicons name="reload" size={19} color={colors.brand} />
-        </Pressable>
+              <Pressable
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="刷新页面"
+                onPress={() => {
+                  webViewRef.current?.reload();
+                }}
+                style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="reload" size={19} color={colors.brand} />
+              </Pressable>
 
-        <Pressable
-          hitSlop={10}
-          onPress={() => void handleShare()}
-          style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
-        >
-          <Ionicons name="share-outline" size={20} color={colors.brand} />
-        </Pressable>
-      </View>
+              <Pressable
+                hitSlop={10}
+                onPress={() => void handleShare()}
+                style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="share-outline" size={20} color={colors.brand} />
+              </Pressable>
+            </>
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -403,8 +634,71 @@ const styles = StyleSheet.create({
   },
   toolBtn: {
     width: 44,
-    height: 32,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iosHeaderWrap: {
+    paddingHorizontal: spacing.md,
+    paddingBottom: 8,
+  },
+  iosHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  iosHeaderCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    overflow: 'hidden',
+  },
+  iosCirclePress: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosAddressCapsule: {
+    flex: 1,
+    height: 38,
+    borderRadius: 19,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    gap: 6,
+    overflow: 'hidden',
+  },
+  iosAddressText: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  iosInlineSpinner: {
+    marginLeft: 4,
+    transform: [{ scale: 0.8 }],
+  },
+  iosFloatingToolbarHost: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    alignItems: 'center',
+  },
+  iosFloatingToolbarGlass: {
+    width: '100%',
+    height: 48,
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  iosToolbarInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
   },
 });

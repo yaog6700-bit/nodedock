@@ -71,9 +71,7 @@ function emit() {
 }
 
 export function getUserTagColorPreset(color?: UserTagColorKey): UserTagColorPreset {
-  return (
-    USER_TAG_COLOR_PRESETS.find((item) => item.key === color) ?? USER_TAG_COLOR_PRESETS[1]
-  );
+  return USER_TAG_COLOR_PRESETS.find((item) => item.key === color) ?? USER_TAG_COLOR_PRESETS[1];
 }
 
 export function parseUserTagsMap(raw: string | null): UserTagsMap {
