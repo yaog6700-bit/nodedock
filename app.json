@@ -83,6 +83,14 @@
               "foregroundImage": "./assets/app-icons/loupe.png",
               "backgroundColor": "#2D7FF9"
             }
+          },
+          {
+            "name": "PixelDrumstick",
+            "ios": "./assets/app-icons/pixel-drumstick.png",
+            "android": {
+              "foregroundImage": "./assets/app-icons/pixel-drumstick.png",
+              "backgroundColor": "#FFFCF8"
+            }
           }
         ]
       ],
